@@ -454,6 +454,9 @@ const updateStatus = async (req, res) => {
       });
     }
 
+    const photoUrl = req.file ? (req.file.path || req.file.secure_url || req.file.url || null) : null;
+    const photoPublicId = req.file ? (req.file.filename || null) : null;
+
     // Create the complaint
     const complaint = await Complaint.create({
       resident_id: user.id,
