@@ -1,5 +1,5 @@
 const { RolePermission } = require("../models");
-const { DEFAULT_PERMISSIONS, ALL_MODULE_ACTIONS } = require("../controllers/permissionController");
+const { DEFAULT_PERMISSIONS, ALL_MODULE_ACTIONS, MANAGED_ROLES } = require("../controllers/permissionController");
 
 /**
  * Dynamic Permission Enforcement Middleware
@@ -14,44 +14,45 @@ const checkPermission = (module, action) => {
         return res.status(401).json({ success: false, message: "Not authenticated" });
       }
 
-      const activeRole = (req.user.activeRole || req.user.role || "").toUpperCase();
-      const userRoles = new Set((req.user.roles || []).map((r) => String(r).toUpperCase()));
-      if (req.user.role) userRoles.add(req.user.role.toUpperCase());
+      const rawActiveRole = (req.user.activeRole || req.user.role || "").toUpperCase();
+      const activeRole = rawActiveRole === "COMMITTEE" ? "COMMITTEE_MEMBER" : rawActiveRole;
+      const userRoles = new Set((req.user.roles || []).map((r) => {
+        const upper = String(r).toUpperCase();
+        return upper === "COMMITTEE" ? "COMMITTEE_MEMBER" : upper;
+      }));
+      if (req.user.role) {
+        const upperRole = String(req.user.role).toUpperCase();
+        userRoles.add(upperRole === "COMMITTEE" ? "COMMITTEE_MEMBER" : upperRole);
+      }
       if (activeRole) userRoles.add(activeRole);
       if (req.user.is_committee_member || req.user.is_committee) {
         userRoles.add("COMMITTEE_MEMBER");
       }
 
-      // 1. SUPER ADMIN GLOBAL BYPASS
-      if (userRoles.has("SUPER_ADMIN") || activeRole === "SUPER_ADMIN") {
-        return next();
-      }
-
-      // 2. SOCIETY ADMIN / ADMIN / COMMITTEE MEMBER FULL ACCESS
-      if (
-        userRoles.has("SOCIETY_ADMIN") ||
-        userRoles.has("ADMIN") ||
-        userRoles.has("COMMITTEE_MEMBER") ||
-        userRoles.has("COMMITTEE") ||
+      // 1. SUPER ADMIN / SOCIETY ADMIN / ADMIN FULL ACCESS
+      // Only bypass when the active role is an admin role (or no active role is set and user holds one).
+      const isAdminActive =
+        activeRole === "SUPER_ADMIN" ||
         activeRole === "SOCIETY_ADMIN" ||
-        activeRole === "COMMITTEE_MEMBER" ||
-        activeRole === "COMMITTEE"
-      ) {
+        activeRole === "ADMIN" ||
+        (!activeRole && (userRoles.has("SUPER_ADMIN") || userRoles.has("SOCIETY_ADMIN") || userRoles.has("ADMIN")));
+
+      if (isAdminActive) {
         return next();
       }
 
-      // 2.1. GUARD OPERATIONAL VIEW ACCESS (for gate management such as parking slots & visitor logs)
-      if ((userRoles.has("GUARD") || activeRole === "GUARD") && (action === "view" || !action)) {
+      // 2. GUARD OPERATIONAL VIEW ACCESS (for gate management such as parking slots & visitor logs)
+      if ((activeRole === "GUARD" || (!activeRole && userRoles.has("GUARD"))) && (action === "view" || !action)) {
         return next();
       }
 
-      // 3. ACCOUNTANT DYNAMIC PERMISSION CHECK
-      const checkRole =
-        activeRole === "ACCOUNTANT"
-          ? "ACCOUNTANT"
-          : userRoles.has("ACCOUNTANT")
-          ? "ACCOUNTANT"
-          : null;
+      // 3. DYNAMIC PERMISSION CHECK FOR MANAGED ROLES (COMMITTEE_MEMBER, ACCOUNTANT, etc.)
+      let checkRole = null;
+      if (activeRole && MANAGED_ROLES.includes(activeRole)) {
+        checkRole = activeRole;
+      } else if (!activeRole) {
+        checkRole = MANAGED_ROLES.find((r) => userRoles.has(r)) || null;
+      }
 
       if (checkRole) {
         const societyId = req.user.society_id;
@@ -76,10 +77,18 @@ const checkPermission = (module, action) => {
           const dbPermission = dbPermissions[0];
 
           if (dbPermission) {
-            if (Array.isArray(dbPermission.actions)) {
-              grantedActions = dbPermission.actions;
-            } else if (typeof dbPermission.actions === "boolean") {
-              grantedActions = dbPermission.actions ? (ALL_MODULE_ACTIONS[module] || []) : [];
+            let rawActions = dbPermission.actions;
+            if (typeof rawActions === "string") {
+              try {
+                rawActions = JSON.parse(rawActions);
+              } catch (_) {
+                rawActions = [];
+              }
+            }
+            if (Array.isArray(rawActions)) {
+              grantedActions = rawActions;
+            } else if (typeof rawActions === "boolean") {
+              grantedActions = rawActions ? (ALL_MODULE_ACTIONS[module] || []) : [];
             }
           }
         }

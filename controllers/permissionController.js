@@ -238,15 +238,25 @@ const fetchEffectivePermissions = async (societyId, role) => {
     const overrides = societyId
       ? await RolePermission.findAll({
           where: { society_id: societyId, role: targetRole, is_active: true },
+          order: [["updated_at", "DESC"], ["id", "DESC"]],
         })
       : [];
 
     const overrideMap = {};
     overrides.forEach((item) => {
-      if (Array.isArray(item.actions)) {
-        overrideMap[item.module] = item.actions.length > 0 ? [...(ALL_MODULE_ACTIONS[item.module] || item.actions)] : [];
-      } else if (typeof item.actions === "boolean") {
-        overrideMap[item.module] = item.actions ? [...(ALL_MODULE_ACTIONS[item.module] || [])] : [];
+      if (overrideMap[item.module] !== undefined) return;
+      let rawActions = item.actions;
+      if (typeof rawActions === "string") {
+        try {
+          rawActions = JSON.parse(rawActions);
+        } catch (_) {
+          rawActions = [];
+        }
+      }
+      if (Array.isArray(rawActions)) {
+        overrideMap[item.module] = rawActions.length > 0 ? [...(ALL_MODULE_ACTIONS[item.module] || rawActions)] : [];
+      } else if (typeof rawActions === "boolean") {
+        overrideMap[item.module] = rawActions ? [...(ALL_MODULE_ACTIONS[item.module] || [])] : [];
       }
     });
 
@@ -326,7 +336,8 @@ const updateRolePermissions = async (req, res) => {
   try {
     const { role, society_id, permissions, sections } = req.body;
 
-    const targetRole = (role || "").toUpperCase();
+    let targetRole = (role || "").toUpperCase();
+    if (targetRole === "COMMITTEE") targetRole = "COMMITTEE_MEMBER";
     const targetSocietyId = society_id ? parseInt(society_id, 10) : req.user.society_id;
 
     if (!MANAGED_ROLES.includes(targetRole)) {
