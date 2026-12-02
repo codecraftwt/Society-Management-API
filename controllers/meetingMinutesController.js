@@ -484,8 +484,10 @@ const getEligibleMembers = async (req, res) => {
 
 const listMeetings = async (req, res) => {
   try {
+    const isSuperAdmin =
+      req.user?.activeRole === "SUPER_ADMIN" || req.user?.role === "SUPER_ADMIN";
     const societyId = resolveSocietyId(req);
-    if (!societyId) {
+    if (!societyId && !isSuperAdmin) {
       return res.status(400).json({ success: false, message: "Society ID is required." });
     }
 
@@ -493,7 +495,7 @@ const listMeetings = async (req, res) => {
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
     const offset = (page - 1) * limit;
 
-    const where = { society_id: societyId };
+    const where = societyId ? { society_id: societyId } : {};
     if (req.query.category_id && /^\d+$/.test(String(req.query.category_id))) {
       where.category_id = parseInt(req.query.category_id, 10);
     }
@@ -579,13 +581,15 @@ const listMeetings = async (req, res) => {
 
 const getMeetingById = async (req, res) => {
   try {
+    const isSuperAdmin =
+      req.user?.activeRole === "SUPER_ADMIN" || req.user?.role === "SUPER_ADMIN";
     const societyId = resolveSocietyId(req);
-    if (!societyId) {
+    if (!societyId && !isSuperAdmin) {
       return res.status(400).json({ success: false, message: "Society ID is required." });
     }
 
     const meeting = await MeetingMinutes.findOne({
-      where: { id: req.params.id, society_id: societyId },
+      where: societyId ? { id: req.params.id, society_id: societyId } : { id: req.params.id },
       include: [
         { model: MeetingCategory, as: "category", attributes: ["id", "name", "is_active"] },
         { model: User, as: "creator", attributes: ["id", "name"], required: false },

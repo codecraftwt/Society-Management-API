@@ -39,14 +39,18 @@ async function ensureDefaultCategories(societyId, userId = null) {
 
 const listCategories = async (req, res) => {
   try {
+    const isSuperAdmin =
+      req.user?.activeRole === "SUPER_ADMIN" || req.user?.role === "SUPER_ADMIN";
     const societyId = resolveSocietyId(req);
-    if (!societyId) {
+    if (!societyId && !isSuperAdmin) {
       return res.status(400).json({ success: false, message: "Society ID is required." });
     }
 
-    await ensureDefaultCategories(societyId, req.user?.id || null);
+    if (societyId) {
+      await ensureDefaultCategories(societyId, req.user?.id || null);
+    }
 
-    const where = { society_id: societyId };
+    const where = societyId ? { society_id: societyId } : {};
     if (String(req.query.active_only || "").toLowerCase() === "true") {
       where.is_active = true;
     }
@@ -56,8 +60,9 @@ const listCategories = async (req, res) => {
       order: [["name", "ASC"]],
     });
 
+    const usageWhere = societyId ? { society_id: societyId } : {};
     const usageRows = await MeetingMinutes.findAll({
-      where: { society_id: societyId },
+      where: usageWhere,
       attributes: [
         "category_id",
         [sequelize.fn("COUNT", sequelize.col("id")), "cnt"],
