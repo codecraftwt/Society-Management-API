@@ -6831,7 +6831,7 @@ const getMyProfile = async (req, res) => {
 
     const user = await User.findByPk(req.user.id, {
 
-      attributes: ["id", "name", "email", "role", "roles", "phone", "resident_type", "society_id", "profile_picture"],
+      attributes: ["id", "name", "email", "role", "roles", "phone", "resident_type", "society_id", "profile_picture", "occupant_count", "vehicle_count"],
 
       include: { model: Society, attributes: ["id", "name", "logo_url"] },
 
@@ -6884,6 +6884,34 @@ const getMyProfile = async (req, res) => {
       can_switch_to_resident: isSocietyResident,
 
     };
+
+    if (activeSocietyId) {
+
+      const societyMembership = await UserSociety.findOne({
+
+        where: { user_id: user.id, society_id: activeSocietyId },
+
+        attributes: ["occupant_count", "vehicle_count"],
+
+      });
+
+      if (societyMembership) {
+
+        if (societyMembership.occupant_count != null) {
+
+          userObj.occupant_count = societyMembership.occupant_count;
+
+        }
+
+        if (societyMembership.vehicle_count != null) {
+
+          userObj.vehicle_count = societyMembership.vehicle_count;
+
+        }
+
+      }
+
+    }
 
     userObj.activeRole = activeRole;
 

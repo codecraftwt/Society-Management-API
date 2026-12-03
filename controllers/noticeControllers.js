@@ -333,6 +333,10 @@ const updateNotice = async (req, res) => {
 
     let fileUrl = notice.file_url;
     if (req.file) {
+      if (notice.file_url) {
+        const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+        await safeRemoveIfUnreferenced(notice.file_url, { modelName: "Notice", id: notice.id }).catch(() => {});
+      }
       const originalName = encodeURIComponent(req.file.originalname);
       fileUrl = `${req.file.path}?filename=${originalName}`;
     }
@@ -445,6 +449,10 @@ const deleteNotice = async (req, res) => {
       }
     }
 
+    if (notice.file_url) {
+      const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+      await safeRemoveIfUnreferenced(notice.file_url, { modelName: "Notice", id: notice.id }).catch(() => {});
+    }
     await NoticeAcknowledgement.destroy({ where: { notice_id: id } });
     await notice.destroy();
     res.status(200).json({ message: "Notice deleted successfully" });

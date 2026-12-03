@@ -1,36 +1,24 @@
+"use strict";
+
 const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
+const { STANDARD_IMAGE_MIMES, MAX_IMAGE_ORIGINAL_BYTES } = require("../config/uploadLimits");
+const { wrapMulterInstance } = require("./validateAndOptimizeUpload");
 
-const SELFIE_FOLDER = "society/guard-attendance-selfies";
-const SELFIE_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
-const SELFIE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
-
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: async (req) => ({
-    folder: SELFIE_FOLDER,
-    resource_type: "auto",
-    public_id: `guard-${req.user?.id}-selfie-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    use_filename: false,
-    unique_filename: false,
-    overwrite: false,
-  }),
-});
+const SELFIE_MIMES = new Set(STANDARD_IMAGE_MIMES.filter((m) => m !== "image/gif"));
 
 const fileFilter = (req, file, cb) => {
-  if (SELFIE_MIMES.has(file.mimetype)) {
+  if (SELFIE_MIMES.has(String(file.mimetype || "").toLowerCase())) {
     return cb(null, true);
   }
-  cb(new Error("Only JPEG, PNG, WEBP, HEIC or HEIF images are allowed for attendance selfie."));
+  const err = new Error("Only JPEG, PNG, WEBP, HEIC or HEIF images are allowed for guard selfies.");
+  err.code = "INVALID_SELFIE_TYPE";
+  return cb(err, false);
 };
 
-const uploadGuardSelfie = multer({
-  storage,
+const rawMulter = multer({
+  storage: multer.memoryStorage(),
   fileFilter,
-  limits: { fileSize: SELFIE_MAX_BYTES, files: 1 },
+  limits: { fileSize: MAX_IMAGE_ORIGINAL_BYTES, files: 1 },
 });
 
-module.exports = uploadGuardSelfie;
-module.exports.SELFIE_FOLDER = SELFIE_FOLDER;
-module.exports.SELFIE_MAX_BYTES = SELFIE_MAX_BYTES;
+module.exports = wrapMulterInstance(rawMulter, "guardSelfies");

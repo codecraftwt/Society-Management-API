@@ -1,41 +1,26 @@
-const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
-const {
-  SOCIETY_LOGO_MIMES,
-  SOCIETY_LOGO_MAX_BYTES,
-  SOCIETY_LOGO_FOLDER,
-  buildSocietyLogoPublicId,
-} = require("../utils/societyLogo");
+"use strict";
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: async (req) => {
-    const targetSocietyId = req.params?.id || req.user?.society_id || "general";
-    return {
-      folder: SOCIETY_LOGO_FOLDER,
-      resource_type: "auto",
-      public_id: buildSocietyLogoPublicId(targetSocietyId),
-      use_filename: false,
-      unique_filename: false,
-      overwrite: false,
-    };
-  },
-});
+const multer = require("multer");
+const { LOGO_IMAGE_MIMES, MAX_IMAGE_ORIGINAL_BYTES } = require("../config/uploadLimits");
+const { wrapMulterInstance } = require("./validateAndOptimizeUpload");
+
+const ALLOWED_MIMES = new Set(LOGO_IMAGE_MIMES);
 
 const fileFilter = (req, file, cb) => {
-  if (SOCIETY_LOGO_MIMES.has(file.mimetype)) {
+  if (ALLOWED_MIMES.has(String(file.mimetype || "").toLowerCase())) {
     return cb(null, true);
   }
   const error = new Error("Only JPEG, PNG, or WEBP images are allowed for society logo.");
   error.code = "INVALID_FILE_TYPE";
-  cb(error, false);
+  return cb(error, false);
 };
 
-const uploadSocietyLogo = multer({
-  storage,
+const rawMulter = multer({
+  storage: multer.memoryStorage(),
   fileFilter,
-  limits: { fileSize: SOCIETY_LOGO_MAX_BYTES, files: 1 },
+  limits: { fileSize: MAX_IMAGE_ORIGINAL_BYTES, files: 1 },
 });
+
+const uploadSocietyLogo = wrapMulterInstance(rawMulter, "societyLogos");
 
 module.exports = uploadSocietyLogo;

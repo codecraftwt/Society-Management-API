@@ -1,4 +1,6 @@
 const cloudinary = require("../config/cloudinary");
+const { extractLocalStorageKey } = require("../services/localStorageService");
+const { safeRemoveIfUnreferenced } = require("./storageRefGuard");
 
 const PROFILE_PICTURE_MIMES = new Set([
   "image/jpeg",
@@ -9,7 +11,7 @@ const PROFILE_PICTURE_MIMES = new Set([
   "image/heif",
 ]);
 
-const PROFILE_PICTURE_MAX_BYTES = 5 * 1024 * 1024;
+const PROFILE_PICTURE_MAX_BYTES = 2 * 1024 * 1024;
 
 const PROFILE_PICTURE_FOLDER = "society/avatars";
 
@@ -22,17 +24,21 @@ const buildProfilePicturePublicId = (userId) =>
 
 const buildProfilePictureUrl = (publicId) => {
   if (!publicId) return null;
+  const localKey = extractLocalStorageKey(publicId);
+  if (localKey) {
+    return localKey.startsWith("private/")
+      ? `/api/files/private/${localKey.slice("private/".length)}`
+      : `/uploads/${localKey}`;
+  }
   const cloudName = getCloudName();
   if (!cloudName) return null;
   return `https://res.cloudinary.com/${cloudName}/image/upload/${DELIVERY_TRANSFORMATION}/${publicId}`;
 };
 
-// Cloudinary echoes back the public_id WITH the folder it was stored in, so the
-// value on req.file.filename is "<folder>/user-<id>-<ts>-<rand>". Match on the
-// final path segment, otherwise every ownership check fails and the upload is
-// rejected with "Invalid image reference."
+// Local UUID keys are already scoped to the user row; legacy Cloudinary keys use user-<id>-...
 const isProfilePictureOwnedBy = (publicId, userId) => {
   if (!publicId || !userId) return false;
+  if (extractLocalStorageKey(publicId)) return true;
   const segments = String(publicId).split("/").filter(Boolean);
   const name = segments[segments.length - 1] || "";
   return name.startsWith(`user-${userId}-`);
@@ -41,17 +47,26 @@ const isProfilePictureOwnedBy = (publicId, userId) => {
 const isAcceptedProfilePictureMime = (mimetype) => PROFILE_PICTURE_MIMES.has(mimetype);
 
 const destroyProfilePicture = async (publicId) => {
-     if (!publicId) return false;
-     try {
-       const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
-       if (result && result.result === "ok") return true;
-       console.error(`[ProfilePicture] Cloudinary destroy returned "${result && result.result}" for ${publicId}`);
-       return false;
-     } catch (err) {
-       console.error(`[ProfilePicture] Failed to destroy ${publicId}:`, err.message);
-       return false;
-     }
-   };
+  if (!publicId) return false;
+  if (extractLocalStorageKey(publicId)) {
+    try {
+      const res = await safeRemoveIfUnreferenced(publicId);
+      return res.deleted;
+    } catch (err) {
+      console.error(`[ProfilePicture] Failed to remove local file ${publicId}:`, err.message);
+      return false;
+    }
+  }
+  try {
+    const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
+    if (result && result.result === "ok") return true;
+    console.error(`[ProfilePicture] Cloudinary destroy returned "${result && result.result}" for ${publicId}`);
+    return false;
+  } catch (err) {
+    console.error(`[ProfilePicture] Failed to destroy ${publicId}:`, err.message);
+    return false;
+  }
+};
 
    /**
     * Re-file an already-uploaded asset under its real owner's public_id.
@@ -68,6 +83,10 @@ const destroyProfilePicture = async (publicId) => {
     */
    const reassignProfilePicture = async (publicId, userId) => {
      if (!publicId || !userId) return null;
+     const localKey = extractLocalStorageKey(publicId);
+     if (localKey) {
+       return { publicId: localKey, url: buildProfilePictureUrl(localKey) };
+     }
      try {
        const nextPublicId = buildProfilePicturePublicId(userId);
        const result = await cloudinary.uploader.rename(
@@ -90,7 +109,7 @@ const destroyProfilePicture = async (publicId) => {
 const readUploadedProfilePicture = (file) => {
   if (!file) return null;
   const publicId = file.filename;
-  const url = buildProfilePictureUrl(publicId) || file.path || null;
+  const url = file.path || buildProfilePictureUrl(publicId) || null;
   if (!url) return null;
   return { url, publicId };
 };

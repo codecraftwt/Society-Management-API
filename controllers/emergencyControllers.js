@@ -78,9 +78,13 @@ const createEmergency = async (req, res) => {
     else if (roles.includes("RESIDENT")) senderKind = "RESIDENT";
     else senderKind = "RESIDENT";
 
+    if (!req.body?.message || !String(req.body.message).trim()) {
+      return res.status(400).json({ message: "Emergency message is required." });
+    }
+
     const payload = {
       type: req.body.type || "OTHER",
-      message: req.body.message,
+      message: String(req.body.message).trim(),
       other_reason: req.body.other_reason || null,
       society_id: user.society_id,
       status: "ACTIVE",

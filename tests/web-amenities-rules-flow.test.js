@@ -64,23 +64,20 @@ describe("Web Dashboard Amenities Rules & resident acceptance flow", () => {
     expect(res.body.success).toBe(true);
     ruleId = res.body.data.id;
     expect(ruleId).toBeDefined();
-    expect(res.body.data.category).toBe("CLEANING");
+    expect(res.body.data.title).toBe("Pool Hygiene & Safety Policy");
   });
 
-  test("Web Admin Action 2: Edit rule details, category, and update content", async () => {
+  test("Web Admin Action 2: Edit rule details and update content", async () => {
     const res = await request(app)
       .put(`/api/admin/amenities/rules/${ruleId}`)
       .set(adminSession.headers)
       .field("title", "Updated Pool & Deck Hygiene Policy")
       .field("content", "All swimmers must shower and wear swimming caps.")
-      .field("category", "CLEANING")
-      .field("is_mandatory", true)
-      .field("display_order", 1);
+      .field("is_mandatory", true);
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.title).toBe("Updated Pool & Deck Hygiene Policy");
-    expect(res.body.data.display_order).toBe(1);
   });
 
   test("Web Resident Action 3: Review published rules in AmenityTermsModal and submit booking", async () => {

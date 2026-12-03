@@ -1,6 +1,10 @@
 const express = require("express");
+const path = require("path");
 const cors = require("cors");
 require("dotenv").config();
+const { getUploadRoot } = require("./services/localStorageService");
+const privateFileRoutes = require("./routes/privateFileRoutes");
+const { startVideoWorker } = require("./services/videoQueueService");
 
 const authRoutes           = require("./routes/authRoutes.js");
 const societyRoutes        = require("./routes/societyRoutes.js");
@@ -111,7 +115,19 @@ app.use("/api/guard-attendance", guardAttendanceRoutes);
 app.use("/api/events",            eventRoutes);
 app.use("/api/rules",             ruleRoutes);
 app.use("/api/meeting-minutes",   meetingMinutesRoutes);
-app.use("/uploads",            express.static("uploads"));
+app.use("/uploads/private",       (req, res) => res.status(403).json({ message: "Forbidden" }));
+app.use("/uploads/public",        express.static(path.join(getUploadRoot(), "public"), {
+  setHeaders: (res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=2592000");
+  },
+}));
+app.use("/api/files/private",     privateFileRoutes);
+app.use("/uploads",               express.static("uploads"));
+
+if (process.env.NODE_ENV !== "test") {
+  startVideoWorker();
+}
 
 app.get("/", (req, res) => {
   res.send("API is running..");

@@ -53,6 +53,7 @@ const CleaningStaffAttendance = require("./CleaningStaffAttendance");
 const GuardAttendance = require("./GuardAttendance");
 const Event = require("./Event");
 const EventMedia = require("./EventMedia");
+const VideoCompressionJob = require("./VideoCompressionJob");
 const UserSociety = require("./UserSociety");
 const UserSocietyRole = require("./UserSocietyRole");
 const SocietyInvite = require("./SocietyInvite");
@@ -687,6 +688,9 @@ MeetingAttendee.belongsTo(MeetingMinutes, { foreignKey: "meeting_id", as: "meeti
 User.hasMany(MeetingAttendee, { foreignKey: "user_id", as: "meetingAttendances" });
 MeetingAttendee.belongsTo(User, { foreignKey: "user_id", as: "user" });
 
+EventMedia.hasMany(VideoCompressionJob, { foreignKey: "event_media_id", as: "compressionJobs", onDelete: "CASCADE" });
+VideoCompressionJob.belongsTo(EventMedia, { foreignKey: "event_media_id", as: "eventMedia" });
+
 module.exports = {
   sequelize,
   User,
@@ -739,6 +743,7 @@ module.exports = {
   GuardAttendance,
   Event,
   EventMedia,
+  VideoCompressionJob,
   UserSociety,
   UserSocietyRole,
   SocietyInvite,

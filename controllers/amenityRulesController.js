@@ -270,10 +270,25 @@ exports.updateRule = async (req, res) => {
         removeIds = [Number(req.body.removed_attachment_ids)].filter(Boolean);
       }
       if (removeIds.length > 0) {
+        const toRemove = await AmenityRuleAttachment.findAll({
+          where: { id: { [Op.in]: removeIds }, rule_id: rule.id },
+          attributes: ["id", "file_url"],
+          transaction: t,
+        });
         await AmenityRuleAttachment.destroy({
           where: { id: { [Op.in]: removeIds }, rule_id: rule.id },
           transaction: t,
         });
+        if (toRemove.length > 0) {
+          const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+          t.afterCommit(async () => {
+            for (const att of toRemove) {
+              if (att.file_url) {
+                await safeRemoveIfUnreferenced(att.file_url, { modelName: "AmenityRuleAttachment", id: att.id }).catch(() => {});
+              }
+            }
+          });
+        }
       }
     }
 

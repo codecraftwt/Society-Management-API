@@ -1,40 +1,25 @@
-const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
-const {
-  PROFILE_PICTURE_MIMES,
-  PROFILE_PICTURE_MAX_BYTES,
-  PROFILE_PICTURE_FOLDER,
-  buildProfilePicturePublicId,
-} = require("../utils/profilePicture");
+"use strict";
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: async (req) => {
-    const targetUserId = req.params?.id || req.user?.id;
-    return {
-      folder: PROFILE_PICTURE_FOLDER,
-      resource_type: "auto",
-      public_id: buildProfilePicturePublicId(targetUserId),
-      use_filename: false,
-      unique_filename: false,
-      overwrite: false,
-    };
-  },
-});
+const multer = require("multer");
+const { STANDARD_IMAGE_MIMES, MAX_IMAGE_ORIGINAL_BYTES } = require("../config/uploadLimits");
+const { wrapMulterInstance } = require("./validateAndOptimizeUpload");
+
+const ALLOWED_MIMES = new Set(STANDARD_IMAGE_MIMES);
 
 const fileFilter = (req, file, cb) => {
-  if (PROFILE_PICTURE_MIMES.has(file.mimetype)) {
+  if (ALLOWED_MIMES.has(String(file.mimetype || "").toLowerCase())) {
     return cb(null, true);
   }
-  cb(new Error("Only JPEG, PNG, WEBP, GIF, HEIC or HEIF images are allowed for a profile picture."));
+  return cb(new Error("Only JPEG, PNG, WEBP, GIF, HEIC or HEIF images are allowed for a profile picture."));
 };
 
-const uploadProfilePicture = multer({
-  storage,
+const rawMulter = multer({
+  storage: multer.memoryStorage(),
   fileFilter,
-  limits: { fileSize: PROFILE_PICTURE_MAX_BYTES, files: 1 },
+  limits: { fileSize: MAX_IMAGE_ORIGINAL_BYTES, files: 1 },
 });
+
+const uploadProfilePicture = wrapMulterInstance(rawMulter, "profiles");
 
 module.exports = uploadProfilePicture;
 module.exports.uploadProfilePicture = uploadProfilePicture;

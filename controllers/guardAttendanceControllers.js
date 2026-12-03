@@ -18,6 +18,8 @@ const {
 } = require("../utils/guardAttendanceAutomation");
 const cloudinary = require("../config/cloudinary");
 const { buildProfilePictureUrl } = require("../utils/profilePicture");
+const { extractLocalStorageKey } = require("../services/localStorageService");
+const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
 
 /* �����������������������������������������������������������������
    HELPERS
@@ -40,23 +42,37 @@ const haversineMetres = (lat1, lng1, lat2, lng2) => {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
+const destroySelfieByKey = (publicId) => {
+  if (!publicId) return;
+  if (extractLocalStorageKey(publicId)) {
+    safeRemoveIfUnreferenced(publicId).catch(() => {});
+    return;
+  }
+  cloudinary.uploader.destroy(publicId, { resource_type: "image" }).catch(() => {});
+};
+
 /** Wrap an async fn into a clean 500 handler. */
 const handle = (fn) => async (req, res) => {
   try {
     await fn(req, res);
   } catch (err) {
     console.error("[guardAttendance]", err);
-    // If a Cloudinary file was uploaded but we errored out, delete it
     if (req.file?.filename) {
-      cloudinary.uploader.destroy(req.file.filename, { resource_type: "image" }).catch(() => {});
+      destroySelfieByKey(req.file.filename);
     }
     res.status(500).json({ message: err.message || "Guard attendance request failed" });
   }
 };
 
-/** Build Cloudinary delivery URL from public_id. */
+/** Build local private or legacy Cloudinary delivery URL from public_id. */
 const buildSelfieUrl = (publicId) => {
   if (!publicId) return null;
+  const localKey = extractLocalStorageKey(publicId);
+  if (localKey) {
+    return localKey.startsWith("private/")
+      ? `/api/files/private/${localKey.slice("private/".length)}`
+      : `/uploads/${localKey}`;
+  }
   const cloudName = process.env.CLOUD_NAME || cloudinary.config().cloud_name || "";
   if (!cloudName) return null;
   return `https://res.cloudinary.com/${cloudName}/image/upload/f_auto,q_auto,w_400,h_400,c_fill/${publicId}`;
@@ -64,7 +80,7 @@ const buildSelfieUrl = (publicId) => {
 
 const removeUploadedFile = (file) => {
   if (file?.filename) {
-    cloudinary.uploader.destroy(file.filename, { resource_type: "image" }).catch(() => {});
+    destroySelfieByKey(file.filename);
   }
 };
 
@@ -258,7 +274,7 @@ const punchIn = handle(async (req, res) => {
   });
 
   if (existing) {
-    cloudinary.uploader.destroy(selfiePublicId, { resource_type: "image" }).catch(() => {});
+    destroySelfieByKey(selfiePublicId);
     return res.status(409).json({
       message: "You have already punched in for this shift occurrence.",
       code: "ALREADY_PUNCHED_IN",
@@ -431,7 +447,7 @@ const punchOut = handle(async (req, res) => {
 
   if (!affected) {
     if (selfiePublicId) {
-      cloudinary.uploader.destroy(selfiePublicId, { resource_type: "image" }).catch(() => {});
+      destroySelfieByKey(selfiePublicId);
     }
     return res.status(409).json({
       message: "This attendance record was already closed. Please refresh.",

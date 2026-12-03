@@ -1239,22 +1239,58 @@ exports.registerResident = async (req, res) => {
       return res.status(400).json({ message: "Please provide a valid 10-digit Indian mobile number." });
     }
 
-    // Cloudinary uploads handled before database transaction
-    const cloudinary = require("../config/cloudinary");
-    let finalProfilePic = profile_picture || null;
-    let finalAadhar = aadhar_card || null;
-    let finalPan = pan_card || null;
+    const { parseAndValidateBase64 } = require("../services/fileValidationService");
+    const { optimizeImage } = require("../services/imageOptimizationService");
+    const { saveBuffer, removeLocalFile } = require("../services/localStorageService");
 
-    if (profile_picture && profile_picture.startsWith("data:")) {
-      try {
-        const uploadPic = await cloudinary.uploader.upload(profile_picture, {
-          folder: "society/avatars",
-          resource_type: "image",
-        });
-        finalProfilePic = uploadPic.secure_url;
-      } catch (e) {
-        console.warn("Profile picture upload warning:", e.message);
+    const savedRegistrationUrls = [];
+    const processBase64RegistrationFile = async (rawValue, categoryKey, defaultName) => {
+      if (!rawValue || typeof rawValue !== "string" || !rawValue.startsWith("data:")) {
+        return { url: rawValue || null, publicId: null };
       }
+      const parsed = await parseAndValidateBase64(rawValue, categoryKey, defaultName);
+      let finalBuf = parsed.buffer;
+      let finalExt = parsed.extension;
+      if (parsed.mediaClass === "image") {
+        const opt = await optimizeImage(parsed.buffer, categoryKey, parsed);
+        finalBuf = opt.buffer;
+        finalExt = opt.extension;
+      }
+      const saved = await saveBuffer(finalBuf, categoryKey, finalExt);
+      savedRegistrationUrls.push(saved.url);
+      return { url: saved.url, publicId: saved.storageKey };
+    };
+
+    let finalProfilePic = profile_picture || null;
+    let finalProfilePicPublicId = null;
+    let finalAadhar = aadhar_card || null;
+    let finalAadharPublicId = null;
+    let finalPan = pan_card || null;
+    let finalPanPublicId = null;
+
+    try {
+      if (profile_picture && profile_picture.startsWith("data:")) {
+        const picSaved = await processBase64RegistrationFile(profile_picture, "profiles", "avatar");
+        finalProfilePic = picSaved.url;
+        finalProfilePicPublicId = picSaved.publicId;
+      }
+      if (aadhar_card && aadhar_card.startsWith("data:")) {
+        const aadharSaved = await processBase64RegistrationFile(aadhar_card, "kycDocuments", "aadhar");
+        finalAadhar = aadharSaved.url;
+        finalAadharPublicId = aadharSaved.publicId;
+      }
+      if (pan_card && pan_card.startsWith("data:")) {
+        const panSaved = await processBase64RegistrationFile(pan_card, "kycDocuments", "pan");
+        finalPan = panSaved.url;
+        finalPanPublicId = panSaved.publicId;
+      }
+    } catch (uploadErr) {
+      for (const u of savedRegistrationUrls) {
+        await removeLocalFile(u).catch(() => {});
+      }
+      return res.status(uploadErr.statusCode || 400).json({
+        message: uploadErr.message || "Invalid uploaded file.",
+      });
     }
 
     // Begin managed transaction
@@ -1389,54 +1425,38 @@ exports.registerResident = async (req, res) => {
           }
 
           if (finalProfilePic && !existing.profile_picture) {
-            await existing.update({ profile_picture: finalProfilePic }, { transaction: t });
+            await existing.update(
+              {
+                profile_picture: finalProfilePic,
+                ...(finalProfilePicPublicId ? { profile_picture_public_id: finalProfilePicPublicId } : {}),
+              },
+              { transaction: t }
+            );
           }
 
           if (aadhar_card || pan_card) {
-            let exAadhar = aadhar_card;
-            let exPan = pan_card;
-            if (aadhar_card && aadhar_card.startsWith("data:")) {
-              try {
-                const resA = await cloudinary.uploader.upload(aadhar_card, {
-                  folder: `society/user_documents/${existing.id}`,
-                  resource_type: "auto",
-                });
-                exAadhar = resA.secure_url;
-              } catch (e) {
-                console.warn("Existing user Aadhaar upload warning:", e.message);
-              }
-            }
-            if (pan_card && pan_card.startsWith("data:")) {
-              try {
-                const resP = await cloudinary.uploader.upload(pan_card, {
-                  folder: `society/user_documents/${existing.id}`,
-                  resource_type: "auto",
-                });
-                exPan = resP.secure_url;
-              } catch (e) {
-                console.warn("Existing user PAN upload warning:", e.message);
-              }
-            }
+            const exAadhar = finalAadhar;
+            const exPan = finalPan;
 
             const [docs] = await UserDocuments.findOrCreate({
               where: { user_id: existing.id },
               defaults: {
                 aadhar_url: exAadhar || "PENDING",
-                aadhar_public_id: exAadhar ? `users/${existing.id}/aadhar` : "PENDING",
+                aadhar_public_id: finalAadharPublicId || (exAadhar ? `users/${existing.id}/aadhar` : "PENDING"),
                 pan_url: exPan || "PENDING",
-                pan_public_id: exPan ? `users/${existing.id}/pan` : "PENDING",
+                pan_public_id: finalPanPublicId || (exPan ? `users/${existing.id}/pan` : "PENDING"),
               },
               transaction: t,
             });
             if (exAadhar && docs.aadhar_url === "PENDING") {
               await docs.update(
-                { aadhar_url: exAadhar, aadhar_public_id: `users/${existing.id}/aadhar` },
+                { aadhar_url: exAadhar, aadhar_public_id: finalAadharPublicId || `users/${existing.id}/aadhar` },
                 { transaction: t }
               );
             }
             if (exPan && docs.pan_url === "PENDING") {
               await docs.update(
-                { pan_url: exPan, pan_public_id: `users/${existing.id}/pan` },
+                { pan_url: exPan, pan_public_id: finalPanPublicId || `users/${existing.id}/pan` },
                 { transaction: t }
               );
             }
@@ -1520,42 +1540,19 @@ exports.registerResident = async (req, res) => {
             vehicle_count: vehicle_count != null ? Number(vehicle_count) : 0,
             emergency_contact: emergency_contact || null,
             profile_picture: finalProfilePic,
+            profile_picture_public_id: finalProfilePicPublicId,
           },
           { transaction: t }
         );
-
-        if (aadhar_card && aadhar_card.startsWith("data:")) {
-          try {
-            const uploadAadhar = await cloudinary.uploader.upload(aadhar_card, {
-              folder: `society/user_documents/${newUser.id}`,
-              resource_type: "auto",
-            });
-            finalAadhar = uploadAadhar.secure_url;
-          } catch (e) {
-            console.warn("Aadhaar upload warning:", e.message);
-          }
-        }
-
-        if (pan_card && pan_card.startsWith("data:")) {
-          try {
-            const uploadPan = await cloudinary.uploader.upload(pan_card, {
-              folder: `society/user_documents/${newUser.id}`,
-              resource_type: "auto",
-            });
-            finalPan = uploadPan.secure_url;
-          } catch (e) {
-            console.warn("PAN upload warning:", e.message);
-          }
-        }
 
         if (finalAadhar || finalPan) {
           await UserDocuments.create(
             {
               user_id: newUser.id,
               aadhar_url: finalAadhar || "PENDING",
-              aadhar_public_id: finalAadhar ? `users/${newUser.id}/aadhar` : "PENDING",
+              aadhar_public_id: finalAadharPublicId || (finalAadhar ? `users/${newUser.id}/aadhar` : "PENDING"),
               pan_url: finalPan || "PENDING",
-              pan_public_id: finalPan ? `users/${newUser.id}/pan` : "PENDING",
+              pan_public_id: finalPanPublicId || (finalPan ? `users/${newUser.id}/pan` : "PENDING"),
             },
             { transaction: t }
           );

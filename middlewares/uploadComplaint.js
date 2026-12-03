@@ -1,18 +1,22 @@
-const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
+"use strict";
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: "complaints",
-    allowed_formats: ["jpg", "jpeg", "png", "webp"],
-    transformation: [
-      { width: 1000, crop: "limit" },
-      { quality: "auto" },
-      { fetch_format: "auto" }
-    ]
+const multer = require("multer");
+const { LOGO_IMAGE_MIMES, MAX_IMAGE_ORIGINAL_BYTES } = require("../config/uploadLimits");
+const { wrapMulterInstance } = require("./validateAndOptimizeUpload");
+
+const ALLOWED_MIMES = new Set(LOGO_IMAGE_MIMES);
+
+const fileFilter = (req, file, cb) => {
+  if (ALLOWED_MIMES.has(String(file.mimetype || "").toLowerCase())) {
+    return cb(null, true);
   }
+  return cb(new Error("Only JPEG, PNG, or WEBP images are allowed for complaints."), false);
+};
+
+const rawMulter = multer({
+  storage: multer.memoryStorage(),
+  fileFilter,
+  limits: { fileSize: MAX_IMAGE_ORIGINAL_BYTES, files: 1 },
 });
 
-module.exports = multer({ storage });
+module.exports = wrapMulterInstance(rawMulter, "complaints");

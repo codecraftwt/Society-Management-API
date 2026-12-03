@@ -23,10 +23,12 @@ if (isMailConfigured) {
     tls: { rejectUnauthorized: false },
   });
 
-  transporter.verify((err) => {
-    if (err) console.error("[Mailer] SMTP connection failed:", err.message);
-    else console.log("[Mailer] SMTP ready");
-  });
+  if (process.env.NODE_ENV !== "test") {
+    transporter.verify((err) => {
+      if (err) console.error("[Mailer] SMTP connection failed:", err.message);
+      else console.log("[Mailer] SMTP ready");
+    });
+  }
 } else {
   console.warn("⚠️  Email not configured — emails will be skipped");
 }

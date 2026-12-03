@@ -6,6 +6,22 @@ const ComplaintComment = require("../models/ComplaintComment");
 const ComplaintReadStatus = require("../models/ComplaintReadStatus");
 const UserSetting = require("../models/UserSetting");
 const cloudinary = require("../config/cloudinary");
+const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+
+async function destroyComplaintAsset(urlOrPublicId, modelName = "Complaint", recordId = null) {
+  if (!urlOrPublicId) return;
+  try {
+    const res = await safeRemoveIfUnreferenced(
+      urlOrPublicId,
+      recordId ? { modelName, id: recordId } : null
+    );
+    if (!res.deleted && res.reason === "not_found_or_external" && !String(urlOrPublicId).startsWith("public/") && !String(urlOrPublicId).startsWith("private/")) {
+      await cloudinary.uploader.destroy(urlOrPublicId).catch(() => {});
+    }
+  } catch (err) {
+    console.error("[complaintControllers] asset cleanup failed:", err.message);
+  }
+}
 const Floor = require("../models/Floor");
 const { sendPushNotification } = require("../utils/pushNotification");
 const { Op } = require("sequelize");
@@ -704,15 +720,21 @@ const deleteComplaint = async (req, res) => {
       return res.status(403).json({ message: "Unauthorized to delete this complaint." });
     }
 
-    // ✅ Delete dependent rows before deleting the complaint itself.
+    // ✅ Delete dependent rows and attachments before deleting the complaint itself.
+    const commentsWithFiles = await ComplaintComment.findAll({
+      where: { complaint_id: complaint.id, attachment_url: { [Op.ne]: null } },
+      attributes: ["id", "attachment_url"],
+    });
+    for (const c of commentsWithFiles) {
+      await destroyComplaintAsset(c.attachment_url, "ComplaintComment", c.id);
+    }
+
     await ComplaintComment.destroy({ where: { complaint_id: complaint.id } });
     await ComplaintReadStatus.destroy({ where: { complaint_id: complaint.id } });
 
-    // Delete the Cloudinary photo if one was attached
-    if (complaint.photo_public_id) {
-      await cloudinary.uploader.destroy(complaint.photo_public_id).catch(err =>
-        console.error("[deleteComplaint] Cloudinary destroy failed:", err)
-      );
+    // Delete the attached photo if one was attached and unreferenced
+    if (complaint.photo_url || complaint.photo_public_id) {
+      await destroyComplaintAsset(complaint.photo_url || complaint.photo_public_id, "Complaint", complaint.id);
     }
 
     await complaint.destroy();
@@ -774,10 +796,8 @@ const updateComplaint = async (req, res) => {
     }
 
     if (req.file) {
-      if (complaint.photo_public_id) {
-        await cloudinary.uploader.destroy(complaint.photo_public_id).catch(err =>
-          console.error("[updateComplaint] Cloudinary destroy failed:", err)
-        );
+      if (complaint.photo_url || complaint.photo_public_id) {
+        await destroyComplaintAsset(complaint.photo_url || complaint.photo_public_id, "Complaint", complaint.id);
       }
       complaint.photo_url = req.file.path || req.file.secure_url || req.file.url;
       complaint.photo_public_id = req.file.filename;

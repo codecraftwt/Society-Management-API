@@ -1,40 +1,11 @@
 
 const ComplaintComment = require("../models/ComplaintComment");
-const Complaint        = require("../models/Complaint");
-const User             = require("../models/User");
-const cloudinary       = require("../config/cloudinary");
-const { Readable }     = require("stream");
+const Complaint = require("../models/Complaint");
+const User = require("../models/User");
 const ComplaintReadStatus = require("../models/ComplaintReadStatus");
 const { Op } = require("sequelize");
 const { getUserAuthorizedFlatIds } = require("../utils/accessHelpers");
 const IMAGE_MIME = /^image\//;
-
-/* Upload buffer to Cloudinary as a PUBLICLY accessible raw file */
-const uploadRawBuffer = (buffer, filename) => {
-  return new Promise((resolve, reject) => {
-    const sanitized = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const publicId  = `complaint_comments/files/${Date.now()}-${sanitized}`;
-
-    const uploadStream = cloudinary.uploader.upload_stream(
-      {
-        resource_type: "raw",
-        public_id:     publicId,
-        type:          "upload",
-        access_mode:   "public",
-        overwrite:     true,
-      },
-      (error, result) => {
-        if (error) return reject(error);
-        resolve(result);
-      }
-    );
-
-    const readable = new Readable();
-    readable.push(buffer);
-    readable.push(null);
-    readable.pipe(uploadStream);
-  });
-};
 
 /* ═══════════════════════════════════════
    GET COMMENTS
@@ -64,9 +35,9 @@ const getComments = async (req, res) => {
     }
 
     const comments = await ComplaintComment.findAll({
-      where:   { complaint_id: id },
+      where: { complaint_id: id },
       include: [{ model: User, attributes: ["id", "name", "role", "roles"] }],
-      order:   [["created_at", "ASC"]],
+      order: [["created_at", "ASC"]],
     });
     res.json(comments);
   } catch (err) {
@@ -80,9 +51,9 @@ const getComments = async (req, res) => {
 ═══════════════════════════════════════ */
 const postComment = async (req, res) => {
   try {
-    const { id }      = req.params;
+    const { id } = req.params;
     const { message } = req.body;
-    const file        = req.file;
+    const file = req.file;
 
     const activeRole = String(req.user.activeRole || req.user.role || "").toUpperCase();
     const isSuperAdmin = activeRole === "SUPER_ADMIN";
@@ -109,29 +80,20 @@ const postComment = async (req, res) => {
     }
 
 
-    let attachment_url  = null;
+    let attachment_url = null;
     let attachment_type = null;
     let attachment_name = null;
 
     if (file) {
       attachment_name = file.originalname;
-
-      if (IMAGE_MIME.test(file.mimetype)) {
-        // Image — multer-storage-cloudinary already uploaded it
-        attachment_url  = file.path;
-        attachment_type = "image";
-      } else {
-        // Raw file — upload manually
-        const result    = await uploadRawBuffer(file.buffer, file.originalname);
-        attachment_url  = result.secure_url;
-        attachment_type = "file";
-      }
+      attachment_url = file.path;
+      attachment_type = IMAGE_MIME.test(file.mimetype) ? "image" : "file";
     }
 
     const comment = await ComplaintComment.create({
       complaint_id: id,
-      user_id:      req.user.id,
-      message:      message?.trim() || null,
+      user_id: req.user.id,
+      message: message?.trim() || null,
       attachment_url,
       attachment_type,
       attachment_name,
@@ -190,7 +152,7 @@ const deleteComment = async (req, res) => {
     if (global.io) {
       global.io.to(`complaint_${id}`).emit("complaint_comment_deleted", {
         complaint_id: id,
-        comment_id:   commentId,
+        comment_id: commentId,
       });
     }
     res.json({ message: "Deleted" });
@@ -273,4 +235,4 @@ const markComplaintRead = async (req, res) => {
   }
 };
 
-module.exports = { getComments, postComment, deleteComment, clearComments, markComplaintRead };
+module.exports = { getComments, postComment, deleteComment, clearComments, markComplaintRead };

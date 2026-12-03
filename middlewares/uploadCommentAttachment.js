@@ -1,63 +1,28 @@
+"use strict";
 
-const multer    = require("multer");
-const cloudinary = require("../config/cloudinary");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
+const multer = require("multer");
+const {
+  STANDARD_IMAGE_MIMES,
+  COMMENT_DOC_MIMES,
+  MAX_DOCUMENT_BYTES,
+} = require("../config/uploadLimits");
+const { wrapMulterInstance } = require("./validateAndOptimizeUpload");
 
-const imageStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder:          "complaint_comments/images",
-    allowed_formats: ["jpg", "jpeg", "png", "webp", "gif"],
-    transformation:  [
-      { width: 1200, crop: "limit" },
-      { quality: "auto" },
-      { fetch_format: "auto" },
-    ],
-  },
-});
-
-const IMAGE_MIME = /^image\//;
-const ALLOWED_RAW = [
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/zip",
-  "text/plain",
-];
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-
-const memStorage = multer.memoryStorage();
-
-const dynamicStorage = {
-  _handleFile(req, file, cb) {
-    if (IMAGE_MIME.test(file.mimetype)) {
-      imageStorage._handleFile(req, file, cb);
-    } else {
-      memStorage._handleFile(req, file, cb);
-    }
-  },
-  _removeFile(req, file, cb) {
-    if (IMAGE_MIME.test(file.mimetype)) {
-      imageStorage._removeFile(req, file, cb);
-    } else {
-      memStorage._removeFile(req, file, cb);
-    }
-  },
-};
+const ALLOWED_IMAGE = new Set(STANDARD_IMAGE_MIMES);
+const ALLOWED_RAW = new Set(COMMENT_DOC_MIMES);
 
 const fileFilter = (req, file, cb) => {
-  if (IMAGE_MIME.test(file.mimetype) || ALLOWED_RAW.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error("Unsupported file type"), false);
+  const mime = String(file.mimetype || "").toLowerCase();
+  if (ALLOWED_IMAGE.has(mime) || ALLOWED_RAW.has(mime)) {
+    return cb(null, true);
   }
+  return cb(new Error("Unsupported file type"), false);
 };
 
-module.exports = multer({
-  storage:    dynamicStorage,
+const rawMulter = multer({
+  storage: multer.memoryStorage(),
   fileFilter,
-  limits: { fileSize: MAX_FILE_SIZE },
+    limits: { fileSize: MAX_DOCUMENT_BYTES }, // 10MB document ceiling; 2MB image limit enforced in validator
 });
+
+module.exports = wrapMulterInstance(rawMulter, "commentAttachments");

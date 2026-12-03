@@ -345,9 +345,13 @@ const adminDeleteDocument = async (req, res) => {
     if (!doc) return res.status(404).json({ message: "Document not found" });
 
     if (req.query.hard === "true") {
-      if (doc.file_url && !doc.file_url.startsWith("http")) {
-        const filePath = path.resolve(doc.file_url);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      if (doc.file_url) {
+        const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+        const resDel = await safeRemoveIfUnreferenced(doc.file_url, { modelName: "Document", id: doc.id }).catch(() => ({ deleted: false }));
+        if (!resDel.deleted && !doc.file_url.startsWith("http") && !doc.file_url.startsWith("/uploads/") && !doc.file_url.startsWith("/api/files/")) {
+          const filePath = path.resolve(doc.file_url);
+          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        }
       }
       await doc.destroy();
       return res.status(200).json({ success: true, message: "Document permanently deleted" });

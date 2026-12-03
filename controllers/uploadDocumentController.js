@@ -200,11 +200,16 @@ const updateDocumentController = async (req, res) => {
       });
     }
 
-    // Update only the matching field
+    // Update only the matching field and safely clean up replaced local file
+    const previousUrl = existing[`${type}_url`];
     await existing.update({
       [`${type}_url`]:       uploadedFile.path,
       [`${type}_public_id`]: uploadedFile.filename,
     });
+    if (previousUrl && previousUrl !== "PENDING") {
+      const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+      await safeRemoveIfUnreferenced(previousUrl, { modelName: "UserDocuments", id: existing.id }).catch(() => {});
+    }
 
     res.json({
       message: `${type.toUpperCase()} updated successfully`,
@@ -257,9 +262,15 @@ const deleteDocumentController = async (req, res) => {
     const otherType = type === "aadhar" ? "pan" : "aadhar";
     const otherExists = !!existing[`${otherType}_url`];
 
+    const targetDocUrl = existing[`${type}_url`];
+    const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+
     if (!otherExists) {
       // Both will be gone — delete the whole record
       await existing.destroy();
+      if (targetDocUrl && targetDocUrl !== "PENDING") {
+        await safeRemoveIfUnreferenced(targetDocUrl, { modelName: "UserDocuments", id: existing.id }).catch(() => {});
+      }
       return res.json({
         message: `${type.toUpperCase()} deleted. No remaining documents, record removed.`,
       });
@@ -270,6 +281,9 @@ const deleteDocumentController = async (req, res) => {
       [`${type}_url`]:       null,
       [`${type}_public_id`]: null,
     });
+    if (targetDocUrl && targetDocUrl !== "PENDING") {
+      await safeRemoveIfUnreferenced(targetDocUrl, { modelName: "UserDocuments", id: existing.id }).catch(() => {});
+    }
 
     res.json({
       message: `${type.toUpperCase()} deleted successfully`,

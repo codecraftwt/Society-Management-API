@@ -183,7 +183,7 @@ describe("Society Theme Customization API", () => {
       expectClientError(res);
     });
 
-    it("POST /api/societies/:id/logo rejects oversized files (> 5MB)", async () => {
+    it("POST /api/societies/:id/logo rejects oversized files (> 2MB)", async () => {
       const { headers, user } = await login("admin");
       const oversized = Buffer.alloc(6 * 1024 * 1024, 1);
       const res = await request(app)

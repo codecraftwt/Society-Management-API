@@ -1,6 +1,23 @@
 const { Event, EventMedia, Society, User } = require("../models");
 const { Op } = require("sequelize");
 const cloudinary = require("../config/cloudinary");
+const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+const { enqueueVideoJob } = require("../services/videoQueueService");
+
+async function destroyEventAsset(item) {
+  if (!item) return;
+  const target = item.url || item.public_id;
+  if (!target) return;
+  try {
+    const res = await safeRemoveIfUnreferenced(target, { modelName: "EventMedia", id: item.id });
+    if (!res.deleted && res.reason === "not_found_or_external" && item.public_id && !String(item.public_id).startsWith("public/")) {
+      const resourceType = item.media_type === "VIDEO" ? "video" : "image";
+      await cloudinary.uploader.destroy(item.public_id, { resource_type: resourceType }).catch(() => {});
+    }
+  } catch (err) {
+    console.warn(`[Event Cleanup] Failed to remove ${target}:`, err.message);
+  }
+}
 
 /**
  * Helper to resolve active society_id from authenticated user or Super Admin header
@@ -372,7 +389,17 @@ const createEvent = async (req, res) => {
     }
 
     if (mediaRecords.length > 0) {
-      await EventMedia.bulkCreate(mediaRecords);
+      const createdMedia = await EventMedia.bulkCreate(mediaRecords, { returning: true });
+      const createdVideos = createdMedia.filter((m) => m.media_type === "VIDEO");
+      for (let i = 0; i < createdVideos.length; i++) {
+        const videoFile = uploadedVideos[i];
+        if (videoFile?.localStorage?.absolutePath) {
+          await enqueueVideoJob({
+            eventMediaId: createdVideos[i].id,
+            originalPath: videoFile.localStorage.absolutePath,
+          });
+        }
+      }
     }
 
     // Fetch created event with media
@@ -460,12 +487,7 @@ const updateEvent = async (req, res) => {
     const removedMedia = existingMedia.filter((m) => !retainedIds.includes(m.id));
 
     for (const item of removedMedia) {
-      try {
-        const resourceType = item.media_type === "VIDEO" ? "video" : "image";
-        await cloudinary.uploader.destroy(item.public_id, { resource_type: resourceType });
-      } catch (err) {
-        console.warn(`[Cloudinary Cleanup] Failed to destroy ${item.public_id}:`, err.message);
-      }
+      await destroyEventAsset(item);
       await item.destroy();
     }
 
@@ -507,7 +529,17 @@ const updateEvent = async (req, res) => {
     }
 
     if (newMediaRecords.length > 0) {
-      await EventMedia.bulkCreate(newMediaRecords);
+      const createdNewMedia = await EventMedia.bulkCreate(newMediaRecords, { returning: true });
+      const createdNewVideos = createdNewMedia.filter((m) => m.media_type === "VIDEO");
+      for (let i = 0; i < createdNewVideos.length; i++) {
+        const videoFile = newVideos[i];
+        if (videoFile?.localStorage?.absolutePath) {
+          await enqueueVideoJob({
+            eventMediaId: createdNewVideos[i].id,
+            originalPath: videoFile.localStorage.absolutePath,
+          });
+        }
+      }
     }
 
     const updatedEvent = await Event.findByPk(event.id, {
@@ -555,12 +587,7 @@ const deleteEvent = async (req, res) => {
     const mediaList = event.media || [];
 
     for (const media of mediaList) {
-      try {
-        const resourceType = media.media_type === "VIDEO" ? "video" : "image";
-        await cloudinary.uploader.destroy(media.public_id, { resource_type: resourceType });
-      } catch (err) {
-        console.warn(`[Cloudinary Delete Event] Failed to destroy ${media.public_id}:`, err.message);
-      }
+      await destroyEventAsset(media);
     }
 
     await EventMedia.destroy({ where: { event_id: event.id } });

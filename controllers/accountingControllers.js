@@ -983,6 +983,10 @@ const updateExpense = async (req, res) => {
     if (req.body.reason !== undefined) updates.reason = req.body.reason;
     if (req.body.payment_date !== undefined) updates.payment_date = req.body.payment_date;
     if (req.file) {
+      if (expense.receipt_url || expense.receipt_public_id) {
+        const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+        await safeRemoveIfUnreferenced(expense.receipt_url || expense.receipt_public_id, { modelName: "Expense", id: expense.id }).catch(() => {});
+      }
       Object.assign(updates, {
         receipt_url: req.file.path,
         receipt_file_name: req.file.originalname,
@@ -992,6 +996,10 @@ const updateExpense = async (req, res) => {
       });
     }
     if (String(req.body.remove_receipt).toLowerCase() === "true") {
+      if (expense.receipt_url || expense.receipt_public_id) {
+        const { safeRemoveIfUnreferenced } = require("../utils/storageRefGuard");
+        await safeRemoveIfUnreferenced(expense.receipt_url || expense.receipt_public_id, { modelName: "Expense", id: expense.id }).catch(() => {});
+      }
       Object.assign(updates, {
         receipt_url: null,
         receipt_file_name: null,
