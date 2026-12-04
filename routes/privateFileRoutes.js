@@ -154,9 +154,9 @@ async function isAuthorizedForPrivateFile(user, folder, storageKey) {
   if (folder === "rules") {
     const version = await models.RuleVersion.findOne({
       where: { file_url: { [Op.like]: likePattern } },
-      include: [{ model: models.Rule, attributes: ["id", "society_id"] }],
+      include: [{ model: models.Rule, as: "rule", attributes: ["id", "society_id"] }],
     });
-    const ruleSocietyId = version?.Rule?.society_id;
+    const ruleSocietyId = version?.rule?.society_id;
     if (!ruleSocietyId || !userSocId) return false;
     return Number(ruleSocietyId) === userSocId;
   }
