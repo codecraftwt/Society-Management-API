@@ -46,7 +46,12 @@ const Flat = sequelize.define("Flat", {
     type: DataTypes.DECIMAL(10, 2),
     allowNull: true,
     defaultValue: null,
-  }
+  },
+  property_group_id: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
+  },
 
 }, {
   tableName: "flats",

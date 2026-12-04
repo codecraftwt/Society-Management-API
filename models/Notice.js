@@ -18,6 +18,16 @@ const Notice = sequelize.define("Notice", {
     allowNull: true,
     defaultValue: null
   },
+  notice_category_id: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
+  },
+  category: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    defaultValue: null,
+  },
   created_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
   created_by_name: { type: DataTypes.STRING, allowNull: true },
   created_by_role: { type: DataTypes.STRING, allowNull: true },

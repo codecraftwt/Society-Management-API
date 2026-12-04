@@ -2,6 +2,7 @@ const GuardShift = require("../models/GuardShift");
 const GuardShiftTiming = require("../models/GuardShiftTiming");
 const GuardShiftPlace = require("../models/GuardShiftPlace");
 const User = require("../models/User");
+const sequelize = require("../config/db");
 const { Op } = require("sequelize");
 const {
   getCurrentISTDate,
@@ -409,7 +410,26 @@ const listShiftPlaces = async (req, res) => {
       order: [["name", "ASC"]],
     });
 
-    res.json({ success: true, places });
+    const placeIds = places.map((p) => p.id);
+    const usageMap = new Map();
+    if (placeIds.length > 0) {
+      const counts = await GuardShift.findAll({
+        where: { shift_place_id: { [Op.in]: placeIds } },
+        attributes: ["shift_place_id", [sequelize.fn("COUNT", sequelize.col("id")), "cnt"]],
+        group: ["shift_place_id"],
+        raw: true,
+      });
+      for (const row of counts) {
+        usageMap.set(Number(row.shift_place_id), Number(row.cnt || 0));
+      }
+    }
+
+    const enriched = places.map((p) => ({
+      ...p.toJSON(),
+      usage_count: usageMap.get(p.id) || 0,
+    }));
+
+    res.json({ success: true, places: enriched, data: enriched });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -513,8 +533,22 @@ const deleteShiftPlace = async (req, res) => {
       return res.status(403).json({ message: "Not authorized to delete this shift place." });
     }
 
+    const usageCount = await GuardShift.count({
+      where: { shift_place_id: place.id },
+    });
+
+    if (usageCount > 0) {
+      await place.update({ is_active: false });
+      return res.json({
+        success: true,
+        softDeleted: true,
+        place: { ...place.toJSON(), usage_count: usageCount },
+        message: `Shift place is referenced by ${usageCount} guard shift(s), so it was deactivated instead.`,
+      });
+    }
+
     await place.destroy();
-    res.json({ success: true, message: "Shift place deleted." });
+    res.json({ success: true, softDeleted: false, message: "Shift place deleted." });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

@@ -35,6 +35,7 @@ const UserDocuments = require("./UserDocuments");
 const FlatMembership = require("./FlatMembership");
 const BillingRule = require("./BillingRule");
 const MaintenanceRate = require("./MaintenanceRate");
+const PropertyGroup = require("./PropertyGroup");
 const MaintenanceLateFeeConfig = require("./MaintenanceLateFeeConfig");
 const BillLateFeeWaiver = require("./BillLateFeeWaiver");
 const AccountantAssignment = require("./AccountantAssignment");
@@ -63,6 +64,10 @@ const RuleAcknowledgement = require("./RuleAcknowledgement");
 const MeetingCategory = require("./MeetingCategory");
 const MeetingMinutes = require("./MeetingMinutes");
 const MeetingAttendee = require("./MeetingAttendee");
+const PropertyCategory = require("./PropertyCategory");
+const ParkingCategory = require("./ParkingCategory");
+const NoticeCategory = require("./NoticeCategory");
+const RuleCategory = require("./RuleCategory");
 
 
 
@@ -295,6 +300,12 @@ User.hasMany(Notification, {
 // === MAINTENANCE RATES (society-owned config) ===
 Society.hasMany(MaintenanceRate, { foreignKey: "society_id" });
 MaintenanceRate.belongsTo(Society, { foreignKey: "society_id" });
+Society.hasMany(PropertyGroup, { foreignKey: "society_id", as: "propertyGroups" });
+PropertyGroup.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+PropertyGroup.hasMany(Flat, { foreignKey: "property_group_id", as: "flats" });
+Flat.belongsTo(PropertyGroup, { foreignKey: "property_group_id", as: "propertyGroup" });
+PropertyGroup.hasMany(MaintenanceRate, { foreignKey: "property_group_id", as: "maintenanceRates" });
+MaintenanceRate.belongsTo(PropertyGroup, { foreignKey: "property_group_id", as: "propertyGroup" });
 
 // A maintenance rate can produce many maintenance bills.
 MaintenanceRate.hasMany(Bill, { foreignKey: "maintenance_rate_id", as: "bills" });
@@ -691,6 +702,27 @@ MeetingAttendee.belongsTo(User, { foreignKey: "user_id", as: "user" });
 EventMedia.hasMany(VideoCompressionJob, { foreignKey: "event_media_id", as: "compressionJobs", onDelete: "CASCADE" });
 VideoCompressionJob.belongsTo(EventMedia, { foreignKey: "event_media_id", as: "eventMedia" });
 
+// Master Category Associations
+Society.hasMany(PropertyCategory, { foreignKey: "society_id", as: "propertyCategories" });
+PropertyCategory.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+PropertyCategory.hasMany(Block, { foreignKey: "property_category_id", as: "blocks" });
+Block.belongsTo(PropertyCategory, { foreignKey: "property_category_id", as: "propertyCategory" });
+
+Society.hasMany(ParkingCategory, { foreignKey: "society_id", as: "parkingCategories" });
+ParkingCategory.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+ParkingCategory.hasMany(ParkingSlot, { foreignKey: "parking_category_id", as: "parkingSlots" });
+ParkingSlot.belongsTo(ParkingCategory, { foreignKey: "parking_category_id", as: "parkingCategory" });
+
+Society.hasMany(NoticeCategory, { foreignKey: "society_id", as: "noticeCategories" });
+NoticeCategory.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+NoticeCategory.hasMany(Notice, { foreignKey: "notice_category_id", as: "notices" });
+Notice.belongsTo(NoticeCategory, { foreignKey: "notice_category_id", as: "noticeCategory" });
+
+Society.hasMany(RuleCategory, { foreignKey: "society_id", as: "ruleCategories" });
+RuleCategory.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+RuleCategory.hasMany(Rule, { foreignKey: "rule_category_id", as: "rules" });
+Rule.belongsTo(RuleCategory, { foreignKey: "rule_category_id", as: "ruleCategory" });
+
 module.exports = {
   sequelize,
   User,
@@ -725,6 +757,7 @@ module.exports = {
   FlatMembership,
   BillingRule,
   MaintenanceRate,
+  PropertyGroup,
   MaintenanceLateFeeConfig,
   BillLateFeeWaiver,
   AccountantAssignment,
@@ -756,4 +789,8 @@ module.exports = {
   MeetingCategory,
   MeetingMinutes,
   MeetingAttendee,
+  PropertyCategory,
+  ParkingCategory,
+  NoticeCategory,
+  RuleCategory,
 };

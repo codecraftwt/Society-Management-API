@@ -50,6 +50,7 @@ const MaintenanceRate = sequelize.define(
     },
     owner_rate_per_sqft: { type: DataTypes.DECIMAL(10, 4), allowNull: true, defaultValue: null },
     tenant_rate_per_sqft: { type: DataTypes.DECIMAL(10, 4), allowNull: true, defaultValue: null },
+    sqft_charge_mode: { type: DataTypes.ENUM("RATE", "FIXED"), allowNull: false, defaultValue: "RATE" },
     frequency: {
       type: DataTypes.STRING,
       allowNull: false,
@@ -69,6 +70,11 @@ const MaintenanceRate = sequelize.define(
       allowNull: true,
       defaultValue: null,
     },
+    property_group_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
   },
   {
     tableName: "MaintenanceRates",
@@ -77,8 +83,8 @@ const MaintenanceRate = sequelize.define(
     indexes: [
       {
         unique: true,
-        fields: ["society_id", "maintenance_type", "flat_type", "resident_type"],
-        name: "uq_rate_society_type",
+        fields: ["society_id", "maintenance_type", "property_group_id", "flat_type", "resident_type"],
+        name: "uq_rate_society_scope_type",
       },
     ],
   }

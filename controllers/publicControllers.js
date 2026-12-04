@@ -2,7 +2,8 @@ const Society = require("../models/Society");
 const Block = require("../models/Block");
 const Floor = require("../models/Floor");
 const { Op } = require("sequelize");
-const { Flat, User } = require("../models");
+const { Flat, User, PropertyCategory } = require("../models");
+const { seedSocietyMasterDefaults } = require("../services/masterSeedService");
 
 /* 
    GET ALL SOCIETIES (PUBLIC)
@@ -29,7 +30,19 @@ exports.getBlocks = async (req, res) => {
 
     const blocks = await Block.findAll({
       where: { society_id: societyId },
-      attributes: ["id", "name", "property_type"],
+      attributes: ["id", "name", "property_type", "property_category_id"],
+      include: [
+        {
+          model: PropertyCategory,
+          as: "propertyCategory",
+          attributes: [
+            "id",
+            "name",
+            "layout_mode",
+          ],
+          required: false,
+        },
+      ],
       order: [["name", "ASC"]],
     });
 
@@ -42,6 +55,31 @@ exports.getBlocks = async (req, res) => {
 /* 
    GET FLOORS BY BLOCK / WING (PUBLIC)
  */
+exports.getPropertyCategories = async (req, res) => {
+  try {
+    const societyId = Number(req.params.societyId);
+    if (!Number.isSafeInteger(societyId) || societyId <= 0) {
+      return res.status(400).json({ message: "Invalid societyId" });
+    }
+    const existingCount = await PropertyCategory.count({ where: { society_id: societyId } });
+    if (existingCount === 0) {
+      await seedSocietyMasterDefaults(societyId);
+    }
+    const categories = await PropertyCategory.findAll({
+      where: { society_id: societyId, is_active: true },
+      attributes: [
+        "id",
+        "name",
+        "layout_mode",
+      ],
+      order: [["id", "ASC"]],
+    });
+    res.json({ success: true, data: categories, categories });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
 exports.getFloors = async (req, res) => {
   try {
     const { blockId } = req.params;

@@ -2,19 +2,28 @@ const Society = require("../models/Society");
 const User = require("../models/User");
 const { Op } = require("sequelize");
 const {
+  sequelize,
   Block, Flat, VisitorLog, Payment, Complaint, Notice, Bill, Notification,
   Floor, Vehicle, ParkingSlot, Amenity, EmergencyAlert, Document, GuardShift,
   AccountantAssignment, UserSociety, UserSocietyRole,
 } = require("../models");
+const { seedSocietyMasterDefaults } = require("../services/masterSeedService");
 const notificationService = require("../services/notificationService");
 const { readUploadedSocietyLogo, destroySocietyLogo } = require("../utils/societyLogo");
 
 // CREATE SOCIETY
 const createSociety = async (req, res) => {
+  const t = await sequelize.transaction();
   try {
-    const society = await Society.create(req.body);
+    const society = await Society.create(req.body, { transaction: t });
+    await seedSocietyMasterDefaults(society.id, {
+      transaction: t,
+      createdBy: req.user?.id || null,
+    });
+    await t.commit();
     res.status(200).json(society);
   } catch (err) {
+    await t.rollback();
     res.status(500).json({ message: err.message });
   }
 };
@@ -308,51 +317,51 @@ const getSocietyDetail = async (req, res) => {
 };
 
 const deleteSociety = async (req, res) => {
-    const { id } = req.params;
+  const { id } = req.params;
 
-    try {
-        const society = await Society.findByPk(id);
-        if (!society) {
-            return res.status(400).json({ message: "Society is not found." });
-        }
-
-        // Get all users first (needed for notifications)
-        const users = await User.findAll({ where: { society_id: id } });
-        const userIds = users.map(u => u.id);
-
-        const blocks = await Block.findAll({ where: { society_id: id } });
-        const blockIds = blocks.map(b => b.id);
-
-        const flats = await Flat.findAll({ where: { block_id: blockIds } });
-        const flatIds = flats.map(f => f.id);
-
-        const bills = await Bill.findAll({ where: { flat_id: flatIds } });
-        const billIds = bills.map(b => b.id);
-
-        // Delete in correct order (child → parent)
-        await Payment.destroy({ where: { bill_id: billIds } });
-        await Bill.destroy({ where: { flat_id: flatIds } });
-
-        await VisitorLog.destroy({ where: { flat_id: flatIds } });
-
-        await Flat.destroy({ where: { block_id: blockIds } });
-        await Block.destroy({ where: { society_id: id } });
-
-        await Complaint.destroy({ where: { society_id: id } });
-        await Notice.destroy({ where: { society_id: id } });
-
-        // Clean up notifications via notificationService
-        await notificationService.deleteUserNotifications(userIds);
-
-        await User.destroy({ where: { society_id: id } });
-
-        await Society.destroy({ where: { id } });
-
-        res.status(200).json({ message: "Society Deleted Successfully !!" });
-
-    } catch (err) {
-        res.status(500).json({ message: err.message });
+  try {
+    const society = await Society.findByPk(id);
+    if (!society) {
+      return res.status(400).json({ message: "Society is not found." });
     }
+
+    // Get all users first (needed for notifications)
+    const users = await User.findAll({ where: { society_id: id } });
+    const userIds = users.map(u => u.id);
+
+    const blocks = await Block.findAll({ where: { society_id: id } });
+    const blockIds = blocks.map(b => b.id);
+
+    const flats = await Flat.findAll({ where: { block_id: blockIds } });
+    const flatIds = flats.map(f => f.id);
+
+    const bills = await Bill.findAll({ where: { flat_id: flatIds } });
+    const billIds = bills.map(b => b.id);
+
+    // Delete in correct order (child → parent)
+    await Payment.destroy({ where: { bill_id: billIds } });
+    await Bill.destroy({ where: { flat_id: flatIds } });
+
+    await VisitorLog.destroy({ where: { flat_id: flatIds } });
+
+    await Flat.destroy({ where: { block_id: blockIds } });
+    await Block.destroy({ where: { society_id: id } });
+
+    await Complaint.destroy({ where: { society_id: id } });
+    await Notice.destroy({ where: { society_id: id } });
+
+    // Clean up notifications via notificationService
+    await notificationService.deleteUserNotifications(userIds);
+
+    await User.destroy({ where: { society_id: id } });
+
+    await Society.destroy({ where: { id } });
+
+    res.status(200).json({ message: "Society Deleted Successfully !!" });
+
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
 };
 
 // ─── SOCIETY THEME & LOGO BRANDING CUSTOMIZATION ─────────────────────────────
@@ -409,7 +418,7 @@ const getSocietyTheme = async (req, res) => {
         where: { user_id: req.user.id, society_id: targetId },
       });
       if (assignment) isOwnSociety = true;
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // Cross-society access guard: only Super Admin or authenticated members of the target society can read its theme
@@ -599,7 +608,7 @@ const uploadSocietyLogo = async (req, res) => {
     if (req.file) {
       const uploaded = readUploadedSocietyLogo(req.file);
       if (uploaded?.publicId) {
-        destroySocietyLogo(uploaded.publicId).catch(() => {});
+        destroySocietyLogo(uploaded.publicId).catch(() => { });
       }
     }
     return res.status(400).json({ success: false, message: "Invalid society ID." });
@@ -610,7 +619,7 @@ const uploadSocietyLogo = async (req, res) => {
     if (req.file) {
       const uploaded = readUploadedSocietyLogo(req.file);
       if (uploaded?.publicId) {
-        destroySocietyLogo(uploaded.publicId).catch(() => {});
+        destroySocietyLogo(uploaded.publicId).catch(() => { });
       }
     }
     return res.status(403).json({
@@ -638,7 +647,7 @@ const uploadSocietyLogo = async (req, res) => {
     const society = await Society.findByPk(targetId);
     if (!society) {
       if (uploaded.publicId) {
-        destroySocietyLogo(uploaded.publicId).catch(() => {});
+        destroySocietyLogo(uploaded.publicId).catch(() => { });
       }
       return res.status(404).json({ success: false, message: "Society not found." });
     }
@@ -701,7 +710,7 @@ const uploadSocietyLogo = async (req, res) => {
     });
   } catch (err) {
     if (uploaded.publicId) {
-      destroySocietyLogo(uploaded.publicId).catch(() => {});
+      destroySocietyLogo(uploaded.publicId).catch(() => { });
     }
     console.error("uploadSocietyLogo error:", err);
     return res.status(500).json({ success: false, message: err.message });

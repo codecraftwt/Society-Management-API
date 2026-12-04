@@ -1,0 +1,11 @@
+2026-12-04T11:44:33.210Z
+Unknown column 'rule_category_id' in 'field list'
+Error: 
+    at Query.run (D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\dialects\mysql\query.js:46:25)
+    at D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\sequelize.js:650:28
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at MySQLQueryInterface.select (D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\dialects\abstract\query-interface.js:1001:12)
+    at Rule.findAll (D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\model.js:1824:21)
+    at Rule.findOne (D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\model.js:1998:12)
+    at Rule.findByPk (D:\SocietyApp\Society-Management-API\node_modules\sequelize\src\model.js:1955:12)
+    at Object.<anonymous>.exports.getRuleAcknowledgements (D:\SocietyApp\Society-Management-API\controllers\ruleControllers.js:793:18)

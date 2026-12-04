@@ -6,6 +6,7 @@ const FlatMembership = require("../models/FlatMembership");
 const ParkingSlot = require("../models/ParkingSlot");
 const Vehicle = require("../models/Vehicle");
 const HouseHoldMember = require("../models/HouseHoldMember");
+const PropertyCategory = require("../models/PropertyCategory");
 
 const { Op } = require("sequelize");
 const {
@@ -17,6 +18,38 @@ const {
 const sequelize = require("../config/db");
 
 const TYPE_MAP = { "Apartments": "APARTMENT", "Row Houses": "ROW_HOUSE", "Commercial": "COMMERCIAL" };
+function legacyPropertyType(category) {
+  if (!category) return null;
+  const name = String(category.name || "").toUpperCase();
+  if (name.includes("ROW") || category.layout_mode === "INDIVIDUAL_UNIT") return "ROW_HOUSE";
+  if (name.includes("COMMERCIAL")) return "COMMERCIAL";
+  return "APARTMENT";
+}
+
+async function resolvePropertyCategoryForBlock(societyId, propertyCategoryId, propertyType, transaction, existingCatId = null) {
+  if (propertyCategoryId !== undefined && propertyCategoryId !== null && propertyCategoryId !== "") {
+    const cat = await PropertyCategory.findByPk(propertyCategoryId, { transaction });
+    if (!cat || Number(cat.society_id) !== Number(societyId)) {
+      return { error: "Selected property category does not belong to this society.", status: 400 };
+    }
+    if (!cat.is_active && Number(cat.id) !== Number(existingCatId)) {
+      return { error: "Selected property category is inactive.", status: 400 };
+    }
+    return { cat };
+  }
+
+  const normalized = TYPE_MAP[propertyType] || propertyType || "APARTMENT";
+  const cat = await PropertyCategory.findOne({
+    where: {
+      society_id: societyId,
+      [Op.or]: [
+        sequelize.where(sequelize.fn("LOWER", sequelize.col("name")), String(propertyType || normalized).trim().toLowerCase()),
+      ],
+    },
+    transaction,
+  });
+  return { cat, fallbackCode: normalized };
+}
 
 const createBlock = async (req, res) => {
   const t = await sequelize.transaction();
@@ -27,11 +60,10 @@ const createBlock = async (req, res) => {
       floor_count,
       flats_per_floor,
       property_type,
+      property_category_id,
       area_sqft,
       floors,
     } = req.body;
-
-    const type = TYPE_MAP[property_type] || property_type || "APARTMENT";
 
     // ✅ SCOPING / RBAC: Derive society ID safely
     let targetSocietyId = society_id;
@@ -52,12 +84,25 @@ const createBlock = async (req, res) => {
       await t.rollback();
       return res.status(400).json({ message: "Society is required." });
     }
-    if (!["APARTMENT", "ROW_HOUSE", "COMMERCIAL"].includes(type)) {
+
+    const resolved = await resolvePropertyCategoryForBlock(targetSocietyId, property_category_id, property_type, t);
+    if (resolved.error) {
+      await t.rollback();
+      return res.status(resolved.status || 400).json({ message: resolved.error });
+    }
+    const propCat = resolved.cat;
+    const type = propCat ? legacyPropertyType(propCat) : resolved.fallbackCode;
+
+    if (!propCat && !["APARTMENT", "ROW_HOUSE", "COMMERCIAL"].includes(type)) {
       await t.rollback();
       return res.status(400).json({ message: "Invalid property type." });
     }
 
-    if (type === "APARTMENT" || type === "COMMERCIAL") {
+    const isIndividualUnit = propCat ? propCat.layout_mode === "INDIVIDUAL_UNIT" : type === "ROW_HOUSE";
+    const isMultiFloor = !isIndividualUnit;
+    const requiresBhk = propCat ? Boolean(propCat.supports_bhk) : type === "APARTMENT";
+
+    if (isMultiFloor) {
       const floorCount = parseInt(floor_count);
       const flatsPerFloor = parseInt(flats_per_floor);
       if (!floorCount || isNaN(floorCount) || floorCount < 1) {
@@ -104,7 +149,7 @@ const createBlock = async (req, res) => {
             }
             flatNumberSet.add(trimmedNum);
 
-            if (type === "APARTMENT") {
+            if (requiresBhk) {
               if (!fl.flat_type || !["1BHK", "2BHK", "3BHK"].includes(fl.flat_type)) {
                 await t.rollback();
                 return res.status(400).json({
@@ -122,7 +167,7 @@ const createBlock = async (req, res) => {
       }
     }
 
-    if (type === "ROW_HOUSE") {
+    if (isIndividualUnit) {
       const flatsPerFloor = parseInt(flats_per_floor);
       if (!flatsPerFloor || isNaN(flatsPerFloor) || flatsPerFloor < 1) {
         await t.rollback();
@@ -134,10 +179,10 @@ const createBlock = async (req, res) => {
       }
     }
 
-    if (type === "ROW_HOUSE" && floor_count) {
+    if (isIndividualUnit && floor_count) {
       await t.rollback();
       return res.status(400).json({
-        message: "Row House should not have floor_count",
+        message: "Individual-unit property type should not have floor_count",
       });
     }
 
@@ -146,10 +191,11 @@ const createBlock = async (req, res) => {
       name,
       society_id: targetSocietyId,
       property_type: type,
+      property_category_id: propCat ? propCat.id : null,
     }, { transaction: t });
 
-    // ✅ APARTMENT / COMMERCIAL
-    if (type === "APARTMENT" || type === "COMMERCIAL") {
+    // ✅ MULTI_FLOOR
+    if (isMultiFloor) {
       const floorCount = parseInt(floor_count);
       const flatsPerFloor = parseInt(flats_per_floor);
 
@@ -195,8 +241,8 @@ const createBlock = async (req, res) => {
       }
     }
 
-    // ✅ ROW HOUSE
-    if (type === "ROW_HOUSE") {
+    // ✅ INDIVIDUAL_UNIT / ROW HOUSE
+    if (isIndividualUnit) {
       const flats = [];
       const defaultArea = area_sqft ? parseFloat(area_sqft) : null;
 
@@ -233,18 +279,35 @@ const getBlocksBySociety = async (req, res) => {
   try {
     const blocks = await Block.findAll({
       where: { society_id: req.params.societyId },
-      include: [{ model: Floor, attributes: ["id"] }],
+      include: [
+        { model: Floor, attributes: ["id"] },
+        {
+          model: PropertyCategory,
+          as: "propertyCategory",
+          attributes: [
+            "id",
+            "name",
+            "layout_mode",
+            "is_active",
+          ],
+          required: false,
+        },
+      ],
     });
 
-    const formatted = blocks.map((b) => ({
-      id: b.id,
-      name: b.name,
-      property_type: b.property_type,
-      floorCount:
-        b.property_type === "ROW_HOUSE"
-          ? null
-          : b.Floors?.length || 0,
-    }));
+    const formatted = blocks.map((b) => {
+      const isIndiv = b.propertyCategory
+        ? b.propertyCategory.layout_mode === "INDIVIDUAL_UNIT"
+        : b.property_type === "ROW_HOUSE";
+      return {
+        id: b.id,
+        name: b.name,
+        property_type: b.property_type,
+        property_category_id: b.property_category_id,
+        propertyCategory: b.propertyCategory || null,
+        floorCount: isIndiv ? null : b.Floors?.length || 0,
+      };
+    });
 
     res.json(formatted);
   } catch (err) {
@@ -410,11 +473,24 @@ const updateBlock = async (req, res) => {
       return res.status(403).json({ message: "Unauthorized to update this block." });
     }
 
-    const targetType = TYPE_MAP[property_type] || property_type || block.property_type || "APARTMENT";
-    if (property_type !== undefined && !["APARTMENT", "ROW_HOUSE", "COMMERCIAL"].includes(targetType)) {
+    const resolvedUpd = await resolvePropertyCategoryForBlock(
+      block.society_id,
+      req.body?.property_category_id,
+      property_type !== undefined ? property_type : block.property_type,
+      t,
+      block.property_category_id
+    );
+    if (resolvedUpd.error) {
+      await t.rollback();
+      return res.status(resolvedUpd.status || 400).json({ message: resolvedUpd.error });
+    }
+    const updCat = resolvedUpd.cat;
+    const targetType = updCat ? legacyPropertyType(updCat) : resolvedUpd.fallbackCode;
+    if (!updCat && property_type !== undefined && !["APARTMENT", "ROW_HOUSE", "COMMERCIAL"].includes(targetType)) {
       await t.rollback();
       return res.status(400).json({ message: "Invalid property type." });
     }
+    const updIsIndividual = updCat ? updCat.layout_mode === "INDIVIDUAL_UNIT" : targetType === "ROW_HOUSE";
 
     let sanitizedName = block.name;
     if (name !== undefined) {
@@ -440,10 +516,11 @@ const updateBlock = async (req, res) => {
     await block.update({
       name: sanitizedName,
       property_type: targetType,
+      ...(updCat ? { property_category_id: updCat.id } : {}),
     }, { transaction: t });
 
-    // Handle APARTMENT / COMMERCIAL layout or floor/unit update
-    if (targetType === "APARTMENT" || targetType === "COMMERCIAL") {
+    // Handle MULTI_FLOOR layout or floor/unit update
+    if (!updIsIndividual) {
       const existingFloors = await Floor.findAll({ where: { block_id: blockId }, transaction: t });
       const existingFlats = await Flat.findAll({ where: { block_id: blockId }, transaction: t });
 

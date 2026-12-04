@@ -55,6 +55,10 @@ const guardAttendanceRoutes  = require("./routes/guardAttendanceRoutes");
 const eventRoutes            = require("./routes/eventRoutes");
 const ruleRoutes             = require("./routes/ruleRoutes");
 const meetingMinutesRoutes   = require("./routes/meetingMinutesRoutes");
+const propertyCategoryRoutes = require("./routes/propertyCategoryRoutes");
+const parkingCategoryRoutes  = require("./routes/parkingCategoryRoutes");
+const noticeCategoryRoutes   = require("./routes/noticeCategoryRoutes");
+const ruleCategoryRoutes     = require("./routes/ruleCategoryRoutes");
 const app = express();
 
 app.use(cors());
@@ -115,6 +119,10 @@ app.use("/api/guard-attendance", guardAttendanceRoutes);
 app.use("/api/events",            eventRoutes);
 app.use("/api/rules",             ruleRoutes);
 app.use("/api/meeting-minutes",   meetingMinutesRoutes);
+app.use("/api/property-categories", propertyCategoryRoutes);
+app.use("/api/parking-categories",  parkingCategoryRoutes);
+app.use("/api/notice-categories",   noticeCategoryRoutes);
+app.use("/api/rule-categories",     ruleCategoryRoutes);
 app.use("/uploads/private",       (req, res) => res.status(403).json({ message: "Forbidden" }));
 app.use("/uploads/public",        express.static(path.join(getUploadRoot(), "public"), {
   setHeaders: (res) => {

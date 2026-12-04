@@ -1,5 +1,5 @@
 
-const { ParkingSlot, Flat, Block, Floor, HouseHoldMember, User, Vehicle, ParkingRequest } = require("../models");
+const { ParkingSlot, ParkingCategory, Flat, Block, Floor, HouseHoldMember, User, Vehicle, ParkingRequest } = require("../models");
 const FlatMembership = require("../models/FlatMembership");
 const { Op }         = require("sequelize");
 const { sanitizeText, isPositiveNumber } = require("../utils/validation");
@@ -32,11 +32,23 @@ const getPrimaryResidentId = async (userId) => {
 ═══════════════════════════════════════════ */
 const createParkingSlots = async (req, res) => {
   try {
-    const { prefix, start_number, count, vehicle_type, parking_floor, wing } = req.body;
+    const { prefix, start_number, count, vehicle_type, parking_floor, wing, parking_category_id } = req.body;
     const targetSocietyId = resolveTargetSocietyId(req);
 
     if (!targetSocietyId) {
       return res.status(400).json({ message: "society_id is required" });
+    }
+
+    let resolvedCategoryId = null;
+    if (parking_category_id !== undefined && parking_category_id !== null && parking_category_id !== "") {
+      const cat = await ParkingCategory.findByPk(parking_category_id);
+      if (!cat || Number(cat.society_id) !== Number(targetSocietyId)) {
+        return res.status(400).json({ message: "Selected parking category does not belong to this society." });
+      }
+      if (!cat.is_active) {
+        return res.status(400).json({ message: "Selected parking category is inactive." });
+      }
+      resolvedCategoryId = cat.id;
     }
 
     const cleanPrefix = sanitizeText(prefix);
@@ -75,12 +87,13 @@ const createParkingSlots = async (req, res) => {
 
       if (!existing) {
         slotsToCreate.push({
-          society_id:    targetSocietyId,
-          slot_number:   slotNumber,
+          society_id:          targetSocietyId,
+          slot_number:         slotNumber,
           vehicle_type,
-          parking_floor: parking_floor || null,
-          wing:          cleanWing,
-          status:        "AVAILABLE",
+          parking_floor:       parking_floor || null,
+          wing:                cleanWing,
+          parking_category_id: resolvedCategoryId,
+          status:              "AVAILABLE",
         });
       }
     }
@@ -113,6 +126,7 @@ const getParkingSlots = async (req, res) => {
     const vehicleType  = req.query.vehicle_type  || "ALL";
     const statusFilter = req.query.status        || "ALL";
     const parkingType  = req.query.parking_type || "ALL";
+    const parkingCategoryId = req.query.parking_category_id ? parseInt(req.query.parking_category_id, 10) : null;
     const wingFilter   = req.query.wing;
     const flatIdFilter = req.query.flat_id ? parseInt(req.query.flat_id, 10) : null;
 
@@ -124,6 +138,7 @@ const getParkingSlots = async (req, res) => {
     if (vehicleType !== "ALL") where.vehicle_type = vehicleType;
     if (statusFilter !== "ALL") where.status = statusFilter;
     if (parkingType !== "ALL") where.parking_type = parkingType;
+    if (parkingCategoryId && !isNaN(parkingCategoryId)) where.parking_category_id = parkingCategoryId;
     if (wingFilter && wingFilter !== "ALL") where.wing = wingFilter;
     if (flatIdFilter && !isNaN(flatIdFilter)) where.flat_id = flatIdFilter;
 
@@ -188,6 +203,7 @@ const getParkingSlots = async (req, res) => {
         include: [{ model: Block, attributes: ["id", "name"], required: false }],
         required: false,
       },
+      { model: ParkingCategory, as: "parkingCategory", attributes: ["id", "name", "is_active"], required: false },
       { model: User, as: "resident", attributes: ["id", "name", "email", "phone"], required: false },
       {
         model: Vehicle,
@@ -429,6 +445,21 @@ const updateParkingSlot = async (req, res) => {
     }
     if (req.body.wing !== undefined) {
       slot.wing = req.body.wing ? sanitizeText(req.body.wing) : null;
+    }
+
+    if (req.body.parking_category_id !== undefined) {
+      if (req.body.parking_category_id === null || req.body.parking_category_id === "" || req.body.parking_category_id === "null") {
+        slot.parking_category_id = null;
+      } else {
+        const cat = await ParkingCategory.findByPk(req.body.parking_category_id);
+        if (!cat || Number(cat.society_id) !== Number(slot.society_id)) {
+          return res.status(400).json({ message: "Selected parking category does not belong to this society." });
+        }
+        if (!cat.is_active && Number(cat.id) !== Number(slot.parking_category_id)) {
+          return res.status(400).json({ message: "Selected parking category is inactive." });
+        }
+        slot.parking_category_id = cat.id;
+      }
     }
 
     if (req.body.flat_id !== undefined) {

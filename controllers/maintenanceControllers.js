@@ -12,6 +12,7 @@ const {
   Notification,
   UserSetting,
   SocietyFinancialAccount,
+  PropertyGroup,
 } = require("../models");
 const sequelize = require("../config/db");
 const { calculateLateFee, buildBillLateFeeFields } = require("../utils/lateFeeHelper");
@@ -35,6 +36,18 @@ const MAINTENANCE_TYPES = ["LUMPSUM", "SQ_FEET", "FLAT"];
 const FLAT_TYPES = ["1BHK", "2BHK", "3BHK", "ROW_HOUSE", "COMMERCIAL", "ALL"];
 const RESIDENT_TYPES = ["OWNER", "TENANT"];
 const FREQUENCIES = ["MONTHLY", "QUARTERLY", "YEARLY", "ONE_TIME"];
+const parseGroupIds = (value) => {
+  if (value === undefined || value === null || value === "" || value === "ALL") return null;
+  const values = Array.isArray(value) ? value : String(value).split(",");
+  const ids = values.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  return ids.length ? ids : null;
+};
+async function validateBillingGroups(groupIds, societyId) {
+  if (!groupIds) return null;
+  const groups = await PropertyGroup.findAll({ where: { society_id: societyId, id: { [Op.in]: groupIds }, is_active: true }, attributes: ["id"] });
+  if (groups.length !== groupIds.length) throw new Error("One or more selected property groups are missing, inactive, or belong to another society.");
+  return groups;
+}
 
 const LATE_FEE_TYPES = ["FIXED_PER_MONTH", "FIXED_ONE_TIME", "PERCENT_PER_MONTH"];
 
@@ -174,10 +187,12 @@ function normalizeRateInput(body, society_id) {
     rate_per_sqft,
     owner_rate_per_sqft,
     tenant_rate_per_sqft,
+    sqft_charge_mode,
     frequency,
     description,
     is_active,
     financial_account_id,
+    property_group_id,
   } = body;
   const validNonNegative = (value) => value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value)) && Number(value) >= 0;
 
@@ -201,8 +216,12 @@ function normalizeRateInput(body, society_id) {
       return { error: "amount is required and must be a non-negative number for LUMPSUM" };
     }
   } else if (maintenance_type === "SQ_FEET") {
-    if (!validNonNegative(owner_rate_per_sqft ?? rate_per_sqft) || (tenant_rate_per_sqft !== undefined && !validNonNegative(tenant_rate_per_sqft))) {
-      return { error: "rate_per_sqft is required and must be a non-negative number for SQ_FEET" };
+    const mode = String(sqft_charge_mode || "RATE").toUpperCase();
+    if (!["RATE", "FIXED"].includes(mode)) return { error: "sqft_charge_mode must be RATE or FIXED" };
+    const ownerValue = mode === "FIXED" ? owner_amount ?? amount : owner_rate_per_sqft ?? rate_per_sqft;
+    const tenantValue = mode === "FIXED" ? tenant_amount : tenant_rate_per_sqft;
+    if (!validNonNegative(ownerValue) || (tenantValue !== undefined && !validNonNegative(tenantValue))) {
+      return { error: `${mode === "FIXED" ? "amount" : "rate_per_sqft"} is required and must be a non-negative number for SQ_FEET` };
     }
   } else if (maintenance_type === "FLAT") {
     if (!flat_type) return { error: "flat_type is required for FLAT maintenance" };
@@ -218,19 +237,110 @@ function normalizeRateInput(body, society_id) {
       name: (name || "").toString().trim() || null,
       flat_type: maintenance_type === "FLAT" ? flat_type : (flat_type || null),
       resident_type: resident_type || null,
-      amount: maintenance_type === "SQ_FEET" ? null : (amount !== undefined && amount !== null ? Number(amount) : null),
-      owner_amount: maintenance_type === "SQ_FEET" ? null : Number(owner_amount ?? amount),
-      tenant_amount: maintenance_type === "SQ_FEET" ? null : Number(tenant_amount ?? owner_amount ?? amount),
+      amount: maintenance_type === "SQ_FEET" && String(sqft_charge_mode || "RATE").toUpperCase() !== "FIXED" ? null : (amount !== undefined && amount !== null ? Number(amount) : null),
+      owner_amount: maintenance_type === "SQ_FEET" && String(sqft_charge_mode || "RATE").toUpperCase() !== "FIXED" ? null : Number(owner_amount ?? amount),
+      tenant_amount: maintenance_type === "SQ_FEET" && String(sqft_charge_mode || "RATE").toUpperCase() !== "FIXED" ? null : Number(tenant_amount ?? owner_amount ?? amount),
       rate_per_sqft: maintenance_type === "SQ_FEET" ? Number(rate_per_sqft) : (rate_per_sqft !== undefined && rate_per_sqft !== null ? Number(rate_per_sqft) : null),
       owner_rate_per_sqft: maintenance_type === "SQ_FEET" ? Number(owner_rate_per_sqft ?? rate_per_sqft) : null,
       tenant_rate_per_sqft: maintenance_type === "SQ_FEET" ? Number(tenant_rate_per_sqft ?? owner_rate_per_sqft ?? rate_per_sqft) : null,
+      sqft_charge_mode: maintenance_type === "SQ_FEET" ? String(sqft_charge_mode || "RATE").toUpperCase() : "RATE",
       frequency: frequency || "MONTHLY",
       description: (description || "").toString().trim() || null,
       is_active: is_active === undefined ? true : !!is_active,
       financial_account_id: financial_account_id ? parseInt(financial_account_id, 10) : null,
+      property_group_id: property_group_id ? parseInt(property_group_id, 10) : null,
     },
   };
 }
+
+const listPropertyGroups = async (req, res) => {
+  try {
+    const societyId = req.user.society_id;
+    const blocks = await Block.findAll({ where: { society_id: societyId }, attributes: ["id", "name", "property_type"] });
+    for (const block of blocks) {
+      const group_type = String(block.property_type).toUpperCase() === "ROW_HOUSE" ? "ROW" : "WING";
+      const code = String(block.name || `BLOCK-${block.id}`).trim().toUpperCase();
+      const [group] = await PropertyGroup.findOrCreate({ where: { society_id: societyId, group_type, code }, defaults: { name: block.name || code, is_active: true } });
+      await Flat.update({ property_group_id: group.id }, { where: { block_id: block.id } });
+    }
+    const where = { society_id: req.user.society_id };
+    if (req.query.group_type) where.group_type = String(req.query.group_type).toUpperCase();
+    return res.json(await PropertyGroup.findAll({ where, order: [["group_type", "ASC"], ["name", "ASC"]] }));
+  } catch (err) { return res.status(500).json({ message: err.message }); }
+};
+
+const savePropertyGroup = async (req, res) => {
+  try {
+    const society_id = req.user.society_id;
+    const group_type = String(req.body.group_type || "").toUpperCase();
+    const name = String(req.body.name || "").trim();
+    const code = String(req.body.code || name).trim().toUpperCase();
+    if (!["ROW", "WING"].includes(group_type) || !name || !code) return res.status(400).json({ message: "group_type, name and code are required." });
+    const values = { society_id, group_type, name, code, is_active: req.body.is_active === undefined ? true : !!req.body.is_active };
+    const groupId = req.params.id || req.body.id;
+    let group = groupId ? await PropertyGroup.findOne({ where: { id: groupId, society_id } }) : null;
+    if (groupId && !group) return res.status(404).json({ message: "Property group not found." });
+    if (group) await group.update(values); else group = await PropertyGroup.create(values);
+    return res.status(groupId ? 200 : 201).json({ group });
+  } catch (err) { return res.status(err.name === "SequelizeUniqueConstraintError" ? 409 : 500).json({ message: err.message }); }
+};
+
+const saveBulkGroupConfig = async (req, res) => {
+  const societyId = req.user.society_id;
+  const groupIds = parseGroupIds(req.body.property_group_ids);
+  if (!groupIds || groupIds.length < 1) return res.status(400).json({ message: "Select at least one property group." });
+  try {
+    await validateBillingGroups(groupIds, societyId);
+    const transaction = await sequelize.transaction();
+    try {
+      const createdRates = [];
+      for (const groupId of groupIds) {
+        const normalized = normalizeRateInput({ ...req.body, property_group_id: groupId }, societyId);
+        if (normalized.error) throw new Error(normalized.error);
+        const data = normalized.data;
+        const where = { society_id: societyId, maintenance_type: data.maintenance_type, property_group_id: groupId, flat_type: data.flat_type || null, resident_type: data.resident_type || null };
+        const [rate, created] = await MaintenanceRate.findOrCreate({ where, defaults: data, transaction });
+        if (!created) await rate.update(data, { transaction });
+        createdRates.push(rate);
+      }
+      await transaction.commit();
+      return res.status(200).json({ rates: createdRates, count: createdRates.length, action: "bulk_saved" });
+    } catch (err) {
+      await transaction.rollback();
+      throw err;
+    }
+  } catch (err) { return res.status(400).json({ message: err.message || "Unable to save group configurations." }); }
+};
+
+const updatePropertyGroupStatus = async (req, res) => {
+  const group = await PropertyGroup.findOne({ where: { id: req.params.id, society_id: req.user.society_id } });
+  if (!group) return res.status(404).json({ message: "Property group not found." });
+  await group.update({ is_active: Boolean(req.body.is_active) });
+  return res.json({ group });
+};
+
+const assignFlatsToGroup = async (req, res) => {
+  const group = await PropertyGroup.findOne({ where: { id: req.params.id, society_id: req.user.society_id } });
+  if (!group) return res.status(404).json({ message: "Property group not found." });
+  const ids = Array.isArray(req.body.flat_ids) ? req.body.flat_ids.map(Number).filter(Number.isInteger) : [];
+  if (!ids.length) return res.status(400).json({ message: "flat_ids must contain at least one flat." });
+  const blocks = await Block.findAll({ where: { society_id: req.user.society_id }, attributes: ["id"] });
+  const flatWhere = { id: { [Op.in]: ids }, block_id: { [Op.in]: blocks.map((b) => b.id) } };
+  const validFlats = await Flat.findAll({ where: flatWhere, attributes: ["id"] });
+  if (validFlats.length !== ids.length) return res.status(400).json({ message: "One or more flats do not belong to the authenticated society." });
+  const [updated] = await Flat.update({ property_group_id: group.id }, { where: flatWhere });
+  return res.json({ updated, group });
+};
+
+const listGroupFlats = async (req, res) => {
+  const group = await PropertyGroup.findOne({ where: { id: req.params.id, society_id: req.user.society_id } });
+  if (!group) return res.status(404).json({ message: "Property group not found." });
+  const blocks = await Block.findAll({ where: { society_id: req.user.society_id }, attributes: ["id"] });
+  const where = { block_id: { [Op.in]: blocks.map((b) => b.id) } };
+  if (req.query.assigned === "true") where.property_group_id = group.id;
+  if (req.query.assigned === "false") where.property_group_id = null;
+  return res.json(await Flat.findAll({ where, attributes: ["id", "flat_number", "flat_type", "block_id", "property_group_id"], order: [["flat_number", "ASC"]] }));
+};
 
 /* Resolve the distinct flat types that actually exist in a society's flats
    (via Block -> society_id), so the frontend only offers real options and
@@ -274,6 +384,7 @@ const getConfigs = async (req, res) => {
     const rates = await MaintenanceRate.findAll({
       where: { society_id: req.user.society_id },
       include: [
+        { model: PropertyGroup, as: "propertyGroup", required: false, attributes: ["id", "group_type", "name", "code", "is_active"] },
         {
           model: SocietyFinancialAccount,
           as: "financialAccount",
@@ -303,6 +414,11 @@ const saveConfig = async (req, res) => {
   try {
     const { error, data } = normalizeRateInput(req.body, req.user.society_id);
     if (error) return res.status(400).json({ message: error });
+    if (data.property_group_id) {
+      const group = await PropertyGroup.findOne({ where: { id: data.property_group_id, society_id: req.user.society_id } });
+      if (!group) return res.status(404).json({ message: "Selected property group not found." });
+      if (!group.is_active) return res.status(400).json({ message: "Inactive property groups cannot receive new maintenance configurations." });
+    }
 
     if (data.financial_account_id) {
       const acc = await SocietyFinancialAccount.findOne({
@@ -323,9 +439,9 @@ const saveConfig = async (req, res) => {
       }
     }
 
-    const { maintenance_type, flat_type, resident_type, ...rest } = data;
+    const { maintenance_type, flat_type, resident_type, property_group_id } = data;
 
-    const where = { society_id: req.user.society_id, maintenance_type };
+    const where = { society_id: req.user.society_id, maintenance_type, property_group_id: property_group_id || null };
     if (flat_type) where.flat_type = flat_type;
     if (resident_type) where.resident_type = resident_type;
 
@@ -410,11 +526,12 @@ const deleteConfig = async (req, res) => {
    - Guarantees zero duplicate bills per property and billing period
 ───────────────────────────────────────── */
 function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, existingMap }) {
+  const appliesToFlat = (rate, flat) => rate.property_group_id == null || Number(rate.property_group_id) === Number(flat.property_group_id);
   // 1. Conflict detection among active rates
   const seenRates = new Map();
   for (const r of rates) {
     if (!r.is_active) continue;
-    const key = `${r.maintenance_type}:${r.flat_type || "NONE"}:${r.resident_type || "OWNER"}`;
+    const key = `${r.maintenance_type}:${r.property_group_id || "GLOBAL"}:${r.flat_type || "NONE"}:${r.resident_type || "OWNER"}`;
     if (seenRates.has(key)) {
       const typeLabel = r.flat_type ? (r.flat_type === "ALL" ? "All BHK" : r.flat_type) : r.maintenance_type;
       throw new Error(`Conflicting active configurations found for ${typeLabel} (${r.resident_type || "OWNER"}). Please deactivate duplicate active rates before generating bills.`);
@@ -462,6 +579,9 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
       flat_id: flat.id,
       flat_number: flat.flat_number,
       flat_type: flat.flat_type,
+      property_group_id: flat.property_group_id || null,
+      property_group_type: flat.propertyGroup?.group_type || null,
+      property_group_name: flat.propertyGroup?.name || null,
       property_type: flat.Block?.property_type || "APARTMENT",
       block_name: flat.Block?.name || "—",
       resident_id: user?.id || membership?.user_id,
@@ -476,7 +596,7 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
       rate_name: rateName,
       maintenance_type: rate.maintenance_type,
       amount,
-      calculation_details: calcDetails,
+      calculation_details: { ...calcDetails, property_group_id: flat.property_group_id || null, property_group_type: flat.propertyGroup?.group_type || null, property_group_name: flat.propertyGroup?.name || null },
       is_already_billed: isDuplicate,
       due_date: due_date || addDays(30),
       ...extra,
@@ -486,13 +606,16 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
   /* ─── A. SQ_FEET: Row houses calculation ─── */
   for (const rate of sqftRates) {
     const ratePerSqft = Number(rate.rate_per_sqft);
-    const sqftFlats = eligibleFlats.filter((f) => f.Block?.property_type === "ROW_HOUSE");
+    const sqftFlats = eligibleFlats.filter((f) => f.Block?.property_type === "ROW_HOUSE" && appliesToFlat(rate, f));
     for (const flat of sqftFlats) {
       if (flat.occupancy_context?.occupancyStatus === "VACANT") continue;
       const occupancyRole = flat.occupancy_context?.occupancyStatus === "RENTED" ? "TENANT" : "OWNER";
       const area = flat.area_sqft ? Number(flat.area_sqft) : 0;
       const selectedRate = Number(occupancyRole === "TENANT" ? (rate.tenant_rate_per_sqft ?? rate.rate_per_sqft) : (rate.owner_rate_per_sqft ?? rate.rate_per_sqft));
-      const amount = area * selectedRate;
+      const isFixed = String(rate.sqft_charge_mode || "RATE").toUpperCase() === "FIXED";
+      const amount = isFixed
+        ? Number(occupancyRole === "TENANT" ? rate.tenant_amount : rate.owner_amount)
+        : area * selectedRate;
       const hasArea = area > 0;
       const calcDetails = {
         maintenance_type: "SQ_FEET",
@@ -501,7 +624,8 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
         occupancy_at_generation: occupancyRole === "TENANT" ? "TENANT_OCCUPIED" : "OWNER_OCCUPIED",
         owner_rate_per_sqft: Number(rate.owner_rate_per_sqft ?? rate.rate_per_sqft),
         tenant_rate_per_sqft: Number(rate.tenant_rate_per_sqft ?? rate.rate_per_sqft),
-        calculation: `${area} × ${selectedRate}`,
+        charge_mode: isFixed ? "FIXED" : "RATE",
+        calculation: isFixed ? `Fixed amount ${amount}` : `${area} × ${selectedRate}`,
         calculated_amount: amount,
       };
       recordItem(flat, rate, hasArea ? amount : 0, calcDetails, {
@@ -515,7 +639,7 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
   /* ─── B. LUMPSUM: Both Flats AND Row Houses receive fixed amount ─── */
   for (const rate of lumpsumRates) {
     const amount = Number(rate.amount || 0);
-    for (const flat of eligibleFlats) {
+    for (const flat of eligibleFlats.filter((f) => appliesToFlat(rate, f))) {
       if (flat.occupancy_context?.occupancyStatus === "VACANT") continue;
       const isTenant = flat.occupancy_context?.occupancyStatus === "RENTED";
       const amount = Number(isTenant ? (rate.tenant_amount ?? rate.amount) : (rate.owner_amount ?? rate.amount) || 0);
@@ -540,17 +664,26 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
       const indKey = `${flat.flat_type}:${residentRole}`;
       const allKey = `ALL:${residentRole}`;
 
+      const scopedFlatRates = flatRates.filter((r) => appliesToFlat(r, flat)).sort((a, b) => (a.property_group_id == null ? -1 : 1) - (b.property_group_id == null ? -1 : 1));
+      const scopedIndividual = new Map();
+      const scopedAll = new Map();
+      scopedFlatRates.forEach((r) => {
+        const role = r.resident_type || "OWNER";
+        const target = r.flat_type === "ALL" ? scopedAll : scopedIndividual;
+        target.set(`${r.flat_type === "ALL" ? "ALL" : r.flat_type}:${role}`, r);
+        if (!r.resident_type && r.tenant_amount !== null && r.tenant_amount !== undefined) target.set(`${r.flat_type === "ALL" ? "ALL" : r.flat_type}:TENANT`, r);
+      });
       let chosenRate = null;
       let appliedConfig = null;
 
       // Priority 1: Individual BHK rate
-      if (individualBhkMap.has(indKey)) {
-        chosenRate = individualBhkMap.get(indKey);
+      if (scopedIndividual.has(indKey)) {
+        chosenRate = scopedIndividual.get(indKey);
         appliedConfig = "INDIVIDUAL_BHK";
       }
       // Priority 2: All BHK fallback rate
-      else if (allBhkMap.has(allKey)) {
-        chosenRate = allBhkMap.get(allKey);
+      else if (scopedAll.has(allKey)) {
+        chosenRate = scopedAll.get(allKey);
         appliedConfig = "ALL_BHK";
       }
 
@@ -590,7 +723,9 @@ function resolveBillingItems({ rates, eligibleFlats, requestedMonth, due_date, e
 const previewBills = async (req, res) => {
   try {
     const societyId = req.user.society_id;
-    const { billing_month, rate_ids, due_date, issue_date, last_pay_date } = req.method === "GET" ? req.query : req.body;
+    const { billing_month, rate_ids, due_date, issue_date, last_pay_date, property_group_ids } = req.method === "GET" ? req.query : req.body;
+    const groupIds = parseGroupIds(property_group_ids);
+    await validateBillingGroups(groupIds, societyId);
 
     const requestedMonth = (billing_month && String(billing_month).trim()) || monthNameAndYear();
     const previewIssueDate = issue_date || new Date().toISOString().slice(0, 10);
@@ -610,8 +745,9 @@ const previewBills = async (req, res) => {
     if (Array.isArray(parsedRateIds) && parsedRateIds.length > 0) {
       rateWhere.id = { [Op.in]: parsedRateIds };
     }
+    rateWhere.property_group_id = groupIds ? { [Op.in]: groupIds } : null;
 
-    const rates = await MaintenanceRate.findAll({ where: rateWhere });
+    const rates = await MaintenanceRate.findAll({ where: rateWhere, include: [{ model: PropertyGroup, as: "propertyGroup", required: false, attributes: ["id", "group_type", "name", "code"] }] });
     if (rates.length === 0) {
       return res.json({
         billing_month: requestedMonth,
@@ -635,10 +771,11 @@ const previewBills = async (req, res) => {
     ).map((b) => b.id);
 
     const eligibleFlats = await Flat.findAll({
-      where: { block_id: { [Op.in]: blockIds } },
-      attributes: ["id", "flat_number", "flat_type", "block_id", "resident_id", "occupancy_status", "area_sqft"],
+      where: { block_id: { [Op.in]: blockIds, ...(groupIds ? {} : {}) }, ...(groupIds ? { property_group_id: { [Op.in]: groupIds } } : {}) },
+      attributes: ["id", "flat_number", "flat_type", "block_id", "resident_id", "occupancy_status", "area_sqft", "property_group_id"],
       include: [
         { model: Block, attributes: ["id", "name", "property_type"], required: false, where: { society_id: societyId } },
+        { model: PropertyGroup, as: "propertyGroup", required: false, attributes: ["id", "group_type", "name", "code", "is_active"] },
         {
           model: FlatMembership,
           required: false,
@@ -671,6 +808,7 @@ const previewBills = async (req, res) => {
 
     const existingBills = await Bill.findAll({
       where: {
+        society_id: societyId,
         billing_month: requestedMonth,
         type: "MAINTENANCE",
       },
@@ -713,6 +851,9 @@ const previewBills = async (req, res) => {
         tenant_amount: r.tenant_amount,
         owner_rate_per_sqft: r.owner_rate_per_sqft,
         tenant_rate_per_sqft: r.tenant_rate_per_sqft,
+        property_group_id: r.property_group_id || null,
+        property_group_name: r.propertyGroup?.name || null,
+        property_group_type: r.propertyGroup?.group_type || null,
       })),
     });
   } catch (err) {
@@ -727,9 +868,12 @@ const previewBills = async (req, res) => {
    Body: { billing_month?, rate_ids?, due_date?, issue_date?, last_pay_date? }
 ───────────────────────────────────────── */
 const generateBills = async (req, res) => {
+  let generationTransaction = null;
   try {
     const societyId = req.user.society_id;
-    const { billing_month, rate_ids, due_date, issue_date, last_pay_date } = req.body;
+    const { billing_month, rate_ids, due_date, issue_date, last_pay_date, property_group_ids } = req.body;
+    const groupIds = parseGroupIds(property_group_ids);
+    await validateBillingGroups(groupIds, societyId);
 
     const requestedMonth = billing_month || monthNameAndYear();
     const monthRegex = /^[A-Za-z]+\s\d{4}$/;
@@ -752,8 +896,9 @@ const generateBills = async (req, res) => {
     if (Array.isArray(parsedRateIds) && parsedRateIds.length > 0) {
       rateWhere.id = { [Op.in]: parsedRateIds };
     }
+    rateWhere.property_group_id = groupIds ? { [Op.in]: groupIds } : null;
 
-    const rates = await MaintenanceRate.findAll({ where: rateWhere });
+    const rates = await MaintenanceRate.findAll({ where: rateWhere, include: [{ model: PropertyGroup, as: "propertyGroup", required: false, attributes: ["id", "group_type", "name", "code"] }] });
     if (rates.length === 0) {
       return res.status(400).json({ message: "No active maintenance configurations found to generate from." });
     }
@@ -766,10 +911,11 @@ const generateBills = async (req, res) => {
     ).map((b) => b.id);
 
     const eligibleFlats = await Flat.findAll({
-      where: { block_id: { [Op.in]: blockIds } },
-      attributes: ["id", "flat_number", "flat_type", "block_id", "resident_id", "occupancy_status", "area_sqft"],
+      where: { block_id: { [Op.in]: blockIds, ...(groupIds ? {} : {}) }, ...(groupIds ? { property_group_id: { [Op.in]: groupIds } } : {}) },
+      attributes: ["id", "flat_number", "flat_type", "block_id", "resident_id", "occupancy_status", "area_sqft", "property_group_id"],
       include: [
         { model: Block, attributes: ["id", "name", "property_type"], required: false, where: { society_id: societyId } },
+        { model: PropertyGroup, as: "propertyGroup", required: false, attributes: ["id", "group_type", "name", "code", "is_active"] },
         {
           model: FlatMembership,
           required: false,
@@ -795,7 +941,7 @@ const generateBills = async (req, res) => {
     }
 
     // Check for SQ_FEET missing area validation before generating bills
-    const sqftRates = rates.filter((r) => r.maintenance_type === "SQ_FEET" && r.is_active);
+    const sqftRates = rates.filter((r) => r.maintenance_type === "SQ_FEET" && r.is_active && String(r.sqft_charge_mode || "RATE").toUpperCase() !== "FIXED");
     if (sqftRates.length > 0) {
       const sqftFlats = eligibleFlats.filter((f) => f.Block?.property_type === "ROW_HOUSE" && f.occupancy_context?.occupancyStatus !== "VACANT");
       const missingAreaFlats = sqftFlats.filter(
@@ -812,6 +958,7 @@ const generateBills = async (req, res) => {
     // Existing bills for duplicate checking
     const existingBills = await Bill.findAll({
       where: {
+        society_id: societyId,
         billing_month: requestedMonth,
         type: "MAINTENANCE",
       },
@@ -834,6 +981,7 @@ const generateBills = async (req, res) => {
     const summary = { generated: 0, skipped_duplicates: 0, skipped_sqft: 0, missing_areas: [], errors: [] };
     const notified = new Set();
     const notificationQueue = [];
+    generationTransaction = await sequelize.transaction();
 
     const defaultBank = await getDefaultBankAccount(societyId);
     const rateById = new Map(rates.map((r) => [r.id, r]));
@@ -869,7 +1017,7 @@ const generateBills = async (req, res) => {
         late_fee_value: lateFeePolicy.is_enabled ? lateFeePolicy.fee_amount : null,
         late_fee_grace_days: lateFeePolicy.is_enabled ? lateFeePolicy.grace_days : 0,
         late_fee_max_amount: lateFeePolicy.is_enabled ? lateFeePolicy.max_fee_amount : null,
-      });
+      }, { transaction: generationTransaction });
 
       results.push(bill);
       summary.generated += 1;
@@ -889,6 +1037,9 @@ const generateBills = async (req, res) => {
         });
       }
     }
+
+    await generationTransaction.commit();
+    generationTransaction = null;
 
     await stampAudit({
       societyId,
@@ -941,6 +1092,7 @@ const generateBills = async (req, res) => {
       });
     }
   } catch (err) {
+    if (generationTransaction) await generationTransaction.rollback().catch(() => {});
     console.error("[generateBills] error:", err);
     return res.status(400).json({ message: err.message || "Failed to generate maintenance bills" });
   }
@@ -1302,4 +1454,10 @@ module.exports = {
   getBillDetail,
   waiveLateFee,
   listFlatTypes,
+  listPropertyGroups,
+  savePropertyGroup,
+  saveBulkGroupConfig,
+  updatePropertyGroupStatus,
+  assignFlatsToGroup,
+  listGroupFlats,
 };

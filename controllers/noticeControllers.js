@@ -1,5 +1,7 @@
 const Notice = require("../models/Notice");
 const NoticeAcknowledgement = require("../models/NoticeAcknowledgement");
+const NoticeCategory = require("../models/NoticeCategory");
+const sequelize = require("../config/db");
 const User = require("../models/User");
 const UserSetting = require("../models/UserSetting");
 const Flat = require("../models/Flat");
@@ -46,6 +48,38 @@ const isUserAuthorizedForSociety = async (user, societyId, headerSocId) => {
   return false;
 };
 
+async function resolveNoticeCategory(societyId, noticeCategoryId, categoryName, existingCatId = null) {
+  if (noticeCategoryId !== undefined && noticeCategoryId !== null && noticeCategoryId !== "") {
+    const cat = await NoticeCategory.findByPk(noticeCategoryId);
+    if (!cat || Number(cat.society_id) !== Number(societyId)) {
+      return { error: "Selected notice category does not belong to this society." };
+    }
+    if (!cat.is_active && Number(cat.id) !== Number(existingCatId)) {
+      return { error: "Selected notice category is inactive." };
+    }
+    return { cat };
+  }
+  if (categoryName && String(categoryName).trim()) {
+    const trimmed = String(categoryName).trim();
+    const cat = await NoticeCategory.findOne({
+      where: {
+        society_id: societyId,
+        [Op.or]: [
+          sequelize.where(sequelize.fn("LOWER", sequelize.col("name")), trimmed.toLowerCase()),
+        ],
+      },
+    });
+    if (!cat) {
+      return { error: "Invalid notice category for this society." };
+    }
+    return { cat };
+  }
+  const generalCat = await NoticeCategory.findOne({
+    where: { society_id: societyId, name: "General" },
+  });
+  return { cat: generalCat };
+}
+
 /* ════════════════════════════════════════
    CREATE NOTICE
 ════════════════════════════════════════ */
@@ -58,6 +92,8 @@ const createNotice = async (req, res) => {
       society_id,
       target_type,
       target_flat_id,
+      notice_category_id,
+      category,
     } = req.body;
 
     let fileUrl = null;
@@ -114,6 +150,12 @@ const createNotice = async (req, res) => {
       finalTargetFlatId = flatIdNum;
     }
 
+    const resolvedCat = await resolveNoticeCategory(targetSocietyId, notice_category_id, category);
+    if (resolvedCat.error) {
+      return res.status(400).json({ message: resolvedCat.error });
+    }
+    const noticeCat = resolvedCat.cat;
+
     const callerRole = req.user.activeRole || req.user.role;
     const notice = await Notice.create({
       title,
@@ -123,6 +165,8 @@ const createNotice = async (req, res) => {
       acknowledgement_required: isAckRequired,
       target_type: finalTargetType,
       target_flat_id: finalTargetFlatId,
+      notice_category_id: noticeCat ? noticeCat.id : null,
+      category: noticeCat ? noticeCat.name : (category ? String(category).trim() : "General"),
       created_by_user_id: req.user.id,
       created_by_name:
         req.user.name ||
@@ -132,6 +176,7 @@ const createNotice = async (req, res) => {
 
     const fullNotice = await Notice.findByPk(notice.id, {
       include: [
+        { model: NoticeCategory, as: "noticeCategory", attributes: ["id", "name", "is_active"], required: false },
         {
           model: Flat,
           as: "targetFlat",
@@ -303,6 +348,8 @@ const updateNotice = async (req, res) => {
       acknowledgement_required,
       target_type,
       target_flat_id,
+      notice_category_id,
+      category,
     } = req.body;
 
     const notice = await Notice.findByPk(id);
@@ -384,6 +431,24 @@ const updateNotice = async (req, res) => {
       }
     }
 
+    let nextCategoryId = notice.notice_category_id;
+    let nextCategoryName = notice.category;
+    if (notice_category_id !== undefined || category !== undefined) {
+      if (notice_category_id === null || notice_category_id === "") {
+        if (category) {
+          const resolved = await resolveNoticeCategory(notice.society_id, null, category, notice.notice_category_id);
+          if (resolved.error) return res.status(400).json({ message: resolved.error });
+          nextCategoryId = resolved.cat ? resolved.cat.id : null;
+          nextCategoryName = resolved.cat ? resolved.cat.name : String(category).trim();
+        }
+      } else {
+        const resolved = await resolveNoticeCategory(notice.society_id, notice_category_id, category, notice.notice_category_id);
+        if (resolved.error) return res.status(400).json({ message: resolved.error });
+        nextCategoryId = resolved.cat ? resolved.cat.id : notice.notice_category_id;
+        nextCategoryName = resolved.cat ? resolved.cat.name : notice.category;
+      }
+    }
+
     await notice.update({
       title: title || notice.title,
       description: description || notice.description,
@@ -391,10 +456,13 @@ const updateNotice = async (req, res) => {
       acknowledgement_required: isAckRequired,
       target_type: finalTargetType,
       target_flat_id: finalTargetFlatId,
+      notice_category_id: nextCategoryId,
+      category: nextCategoryName,
     });
 
     const updatedNotice = await Notice.findByPk(notice.id, {
       include: [
+        { model: NoticeCategory, as: "noticeCategory", attributes: ["id", "name", "is_active"], required: false },
         {
           model: Flat,
           as: "targetFlat",
@@ -512,6 +580,15 @@ const getNotices = async (req, res) => {
       andConditions.push({ [Op.or]: audienceOr });
     }
 
+    if (req.query.notice_category_id) {
+      const catIdNum = parseInt(req.query.notice_category_id, 10);
+      if (!isNaN(catIdNum)) andConditions.push({ notice_category_id: catIdNum });
+    } else if (req.query.category && req.query.category !== "ALL") {
+      andConditions.push(
+        sequelize.where(sequelize.fn("LOWER", sequelize.col("Notice.category")), String(req.query.category).trim().toLowerCase())
+      );
+    }
+
     if (search) {
       andConditions.push({
         [Op.or]: [
@@ -526,6 +603,7 @@ const getNotices = async (req, res) => {
     const { count, rows: notices } = await Notice.findAndCountAll({
       where,
       include: [
+        { model: NoticeCategory, as: "noticeCategory", attributes: ["id", "name", "is_active"], required: false },
         {
           model: Flat,
           as: "targetFlat",

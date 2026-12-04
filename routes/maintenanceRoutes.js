@@ -18,6 +18,13 @@ router.delete("/config/:id", auth, role(...WRITE_ROLES), maintenanceController.d
 
 // Available flat types in this society (for config validation / dropdown)
 router.get("/flat-types", auth, role(...VIEW_ROLES), maintenanceController.listFlatTypes);
+router.get("/property-groups", auth, role(...VIEW_ROLES), maintenanceController.listPropertyGroups);
+router.post("/property-groups", auth, role(...WRITE_ROLES), maintenanceController.savePropertyGroup);
+router.post("/property-groups/bulk-config", auth, role(...WRITE_ROLES), maintenanceController.saveBulkGroupConfig);
+router.put("/property-groups/:id", auth, role(...WRITE_ROLES), maintenanceController.savePropertyGroup);
+router.patch("/property-groups/:id/status", auth, role(...WRITE_ROLES), maintenanceController.updatePropertyGroupStatus);
+router.put("/property-groups/:id/flats", auth, role(...WRITE_ROLES), maintenanceController.assignFlatsToGroup);
+router.get("/property-groups/:id/flats", auth, role(...VIEW_ROLES), maintenanceController.listGroupFlats);
 
 // Bill preview & generation (generate = admin only; committee view/preview)
 router.get("/preview", auth, role(...VIEW_ROLES), maintenanceController.previewBills);

@@ -8,6 +8,7 @@ const Rule = sequelize.define(
     society_id: { type: DataTypes.INTEGER, allowNull: false },
     title: { type: DataTypes.STRING(255), allowNull: false },
     category: { type: DataTypes.STRING(100), allowNull: false },
+    rule_category_id: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     description: { type: DataTypes.TEXT, allowNull: true },
     is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   },

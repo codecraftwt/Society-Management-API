@@ -28,6 +28,11 @@ const ParkingSlot = sequelize.define(
       defaultValue: "DEFAULT",
       allowNull: false,
     },
+    parking_category_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
     wing: {
       type: DataTypes.STRING,
       allowNull: true,

@@ -3,6 +3,7 @@ const router  = express.Router();
 
 const auth = require("../middlewares/authMiddleware");
 const role = require("../middlewares/roleMiddleware");
+const { checkPermission } = require("../middlewares/permissionMiddleware");
 
 const {
   upsertShift,
@@ -33,9 +34,9 @@ router.put("/timings", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEM
 
 // Society shift-places config — MUST stay before GET /:guardId
 router.get("/places", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT", "GUARD"), listShiftPlaces);
-router.post("/places", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), createShiftPlace);
-router.put("/places/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), updateShiftPlace);
-router.delete("/places/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), deleteShiftPlace);
+router.post("/places", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "create"), createShiftPlace);
+router.put("/places/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "edit"), updateShiftPlace);
+router.delete("/places/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "delete"), deleteShiftPlace);
 
 // Admin / Committee views all shifts
 router.get("/", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER"), getSocietyShifts);

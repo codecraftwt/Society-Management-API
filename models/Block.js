@@ -9,6 +9,11 @@ const Block = sequelize.define("Block", {
     type: DataTypes.STRING, 
     allowNull: false, 
     defaultValue: "Apartments" 
+  },
+  property_category_id: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
   }
 }, {
   tableName: "blocks",

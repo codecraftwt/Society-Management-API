@@ -1,4 +1,4 @@
-const { Rule, RuleVersion, RuleAcknowledgement, Society, User, Flat, FlatMembership, UserSociety, Block, HouseHoldMember, sequelize } = require("../models");
+const { Rule, RuleVersion, RuleAcknowledgement, RuleCategory, Society, User, Flat, FlatMembership, UserSociety, Block, HouseHoldMember, sequelize } = require("../models");
 const { Op } = require("sequelize");
 const { getSocietyMemberUserIds } = require("../utils/accessHelpers");
 const notificationService = require("../services/notificationService");
@@ -142,7 +142,9 @@ exports.getRegistrationRules = async (req, res) => {
         id: r.id,
         society_id: r.society_id,
         title: r.title,
-        category: r.category,
+        category: r.ruleCategory?.name || r.category,
+        rule_category_id: r.rule_category_id,
+        ruleCategory: r.ruleCategory || null,
         description: r.description,
         is_mandatory: Boolean(current?.is_mandatory),
         current_version: current,
@@ -229,10 +231,20 @@ exports.getRules = async (req, res) => {
     if (!isAdmin || req.query.is_active === "true") {
       whereClause.is_active = true;
     }
+    if (req.query.rule_category_id) {
+      const catId = parseSafePositiveInteger(req.query.rule_category_id);
+      if (catId) whereClause.rule_category_id = catId;
+    }
 
     const rules = await Rule.findAll({
       where: whereClause,
       include: [
+        {
+          model: RuleCategory,
+          as: "ruleCategory",
+          attributes: ["id", "name", "is_active"],
+          required: false,
+        },
         {
           model: RuleVersion,
           as: "versions",
@@ -269,7 +281,9 @@ exports.getRules = async (req, res) => {
         id: r.id,
         society_id: r.society_id,
         title: r.title,
-        category: r.category,
+        category: r.ruleCategory?.name || r.category,
+        rule_category_id: r.rule_category_id,
+        ruleCategory: r.ruleCategory || null,
         description: r.description,
         is_active: Boolean(r.is_active),
         created_at: r.created_at,
@@ -425,13 +439,39 @@ exports.createRule = async (req, res) => {
       return res.status(400).json({ message: "Valid target society_id is required" });
     }
 
-    const { title, category, description, is_mandatory } = req.body;
+    const { title, category, rule_category_id, description, is_mandatory } = req.body;
 
     if (!title || !title.trim()) {
       await t.rollback();
       return res.status(400).json({ message: "Rule title is required" });
     }
-    if (!category || !category.trim()) {
+
+    let resolvedRuleCat = null;
+    let finalCategoryName = category ? String(category).trim() : "";
+    if (rule_category_id !== undefined && rule_category_id !== null && rule_category_id !== "") {
+      const cat = await RuleCategory.findByPk(rule_category_id, { transaction: t });
+      if (!cat || Number(cat.society_id) !== Number(targetSocietyId)) {
+        await t.rollback();
+        return res.status(400).json({ message: "Selected rule category does not belong to this society" });
+      }
+      if (!cat.is_active) {
+        await t.rollback();
+        return res.status(400).json({ message: "Selected rule category is inactive" });
+      }
+      resolvedRuleCat = cat;
+      finalCategoryName = cat.name;
+    } else if (finalCategoryName) {
+      resolvedRuleCat = await RuleCategory.findOne({
+        where: {
+          society_id: targetSocietyId,
+          [Op.and]: [sequelize.where(sequelize.fn("LOWER", sequelize.col("name")), finalCategoryName.toLowerCase())],
+        },
+        transaction: t,
+      });
+      if (resolvedRuleCat) finalCategoryName = resolvedRuleCat.name;
+    }
+
+    if (!finalCategoryName) {
       await t.rollback();
       return res.status(400).json({ message: "Category is required" });
     }
@@ -447,7 +487,8 @@ exports.createRule = async (req, res) => {
       {
         society_id: targetSocietyId,
         title: title.trim(),
-        category: category.trim(),
+        category: finalCategoryName,
+        rule_category_id: resolvedRuleCat ? resolvedRuleCat.id : null,
         description: description ? description.trim() : null,
         is_active: true,
       },
@@ -508,9 +549,29 @@ exports.updateRule = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: cross-society access" });
     }
 
-    const { title, category, description } = req.body;
+    const { title, category, rule_category_id, description } = req.body;
     if (title !== undefined) rule.title = title.trim();
-    if (category !== undefined) rule.category = category.trim();
+    if (rule_category_id !== undefined && rule_category_id !== null && rule_category_id !== "") {
+      const cat = await RuleCategory.findByPk(rule_category_id);
+      if (!cat || Number(cat.society_id) !== Number(rule.society_id)) {
+        return res.status(400).json({ message: "Selected rule category does not belong to this society" });
+      }
+      if (!cat.is_active && Number(cat.id) !== Number(rule.rule_category_id)) {
+        return res.status(400).json({ message: "Selected rule category is inactive" });
+      }
+      rule.rule_category_id = cat.id;
+      rule.category = cat.name;
+    } else if (category !== undefined) {
+      const trimmedCat = category.trim();
+      rule.category = trimmedCat;
+      const matched = await RuleCategory.findOne({
+        where: {
+          society_id: rule.society_id,
+          [Op.and]: [sequelize.where(sequelize.fn("LOWER", sequelize.col("name")), trimmedCat.toLowerCase())],
+        },
+      });
+      if (matched) rule.rule_category_id = matched.id;
+    }
     if (description !== undefined) rule.description = description ? description.trim() : null;
 
     await rule.save();
