@@ -8,6 +8,7 @@ const {
   verifyPayment,
   createDemoUpi,
   verifyDemoPayment,
+  acknowledgePayment,
 } = require("../controllers/paymentControllers");
 
 /* === RAZORPAY === */
@@ -21,6 +22,7 @@ router.post("/verify", auth, role("RESIDENT", "FAMILY_MEMBER"), verifyPayment);
 router.post("/demo-upi", auth, role("RESIDENT", "FAMILY_MEMBER"), createDemoUpi);
 
 router.post("/demo-verify", auth, role("RESIDENT", "FAMILY_MEMBER"), verifyDemoPayment);
+router.post("/acknowledge", auth, role("RESIDENT", "FAMILY_MEMBER"), acknowledgePayment);
 
 /* Note: the former unauthenticated `GET /debug-bills` endpoint was removed.
    It returned every bill in every society with no authentication, exposing

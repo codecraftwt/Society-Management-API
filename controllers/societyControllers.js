@@ -10,6 +10,7 @@ const {
 const { seedSocietyMasterDefaults } = require("../services/masterSeedService");
 const notificationService = require("../services/notificationService");
 const { readUploadedSocietyLogo, destroySocietyLogo } = require("../utils/societyLogo");
+const { previewSocietyDeletion, deleteSocietyCascade } = require("../services/societyDeletionService");
 
 // CREATE SOCIETY
 const createSociety = async (req, res) => {
@@ -317,50 +318,20 @@ const getSocietyDetail = async (req, res) => {
 };
 
 const deleteSociety = async (req, res) => {
-  const { id } = req.params;
-
   try {
-    const society = await Society.findByPk(id);
-    if (!society) {
-      return res.status(400).json({ message: "Society is not found." });
-    }
-
-    // Get all users first (needed for notifications)
-    const users = await User.findAll({ where: { society_id: id } });
-    const userIds = users.map(u => u.id);
-
-    const blocks = await Block.findAll({ where: { society_id: id } });
-    const blockIds = blocks.map(b => b.id);
-
-    const flats = await Flat.findAll({ where: { block_id: blockIds } });
-    const flatIds = flats.map(f => f.id);
-
-    const bills = await Bill.findAll({ where: { flat_id: flatIds } });
-    const billIds = bills.map(b => b.id);
-
-    // Delete in correct order (child → parent)
-    await Payment.destroy({ where: { bill_id: billIds } });
-    await Bill.destroy({ where: { flat_id: flatIds } });
-
-    await VisitorLog.destroy({ where: { flat_id: flatIds } });
-
-    await Flat.destroy({ where: { block_id: blockIds } });
-    await Block.destroy({ where: { society_id: id } });
-
-    await Complaint.destroy({ where: { society_id: id } });
-    await Notice.destroy({ where: { society_id: id } });
-
-    // Clean up notifications via notificationService
-    await notificationService.deleteUserNotifications(userIds);
-
-    await User.destroy({ where: { society_id: id } });
-
-    await Society.destroy({ where: { id } });
-
-    res.status(200).json({ message: "Society Deleted Successfully !!" });
-
+    const result = await deleteSocietyCascade(req.params.id, req.user?.id);
+    res.status(200).json({ success: true, message: "Society Deleted Successfully !!", data: result });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.status || 500).json({ success: false, message: err.message });
+  }
+};
+
+const getSocietyDeletePreview = async (req, res) => {
+  try {
+    const data = await previewSocietyDeletion(req.params.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -1019,6 +990,7 @@ module.exports = {
   getAllSociety,
   getSocietyDetail,
   deleteSociety,
+  getSocietyDeletePreview,
   getSocietyTheme,
   updateSocietyTheme,
   resetSocietyTheme,

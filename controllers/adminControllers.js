@@ -2,6 +2,7 @@ const User = require("../models/User");
 const Society = require("../models/Society");
 const Flat = require("../models/Flat");
 const FlatMembership = require("../models/FlatMembership");
+const { assignTenantToVacantFlat } = require("../services/tenantAssignmentService");
 const ResidentHistory = require("../models/ResidentHistory");
 const Block = require("../models/Block");
 const Floor = require("../models/Floor");
@@ -13,6 +14,8 @@ const sequelize = require("../config/db");
 const transporter = require("../utils/mailer");
 const { resolveSocietyAdminContact } = require("../utils/approvalGuard");
 const notificationService = require("../services/notificationService");
+const { sendCredentialsEmail } = require("../utils/emailService");
+const { removeLocalFile } = require("../services/localStorageService");
 
 /* =====
     EMAIL HELPERS
@@ -217,9 +220,8 @@ async function sendRejectionEmail(toEmail, userName, societyName, reason, adminC
             If you believe this is a mistake, please reach out to your society admin directly.
           </p>
 
-          ${
-            adminContact && (adminContact.email || adminContact.phone)
-              ? `
+          ${adminContact && (adminContact.email || adminContact.phone)
+        ? `
           <!-- Admin contact -->
           <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin:0 0 16px;">
             <p style="margin:0 0 10px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#475569;">
@@ -231,8 +233,8 @@ async function sendRejectionEmail(toEmail, userName, societyName, reason, adminC
               ${adminContact.phone ? `<br/>Phone: <a href="tel:${adminContact.phone}" style="color:#2563eb;">${adminContact.phone}</a>` : ""}
             </p>
           </div>`
-              : ""
-          }
+        : ""
+      }
 
         </td></tr>
 
@@ -296,10 +298,10 @@ exports.approveResident = async (req, res) => {
       resident.role === "SOCIETY_ADMIN" ||
       (Array.isArray(resident.roles) && resident.roles.includes("SOCIETY_ADMIN"));
 
-    resident.approval_status  = "APPROVED";
-    resident.status           = "ACTIVE";
+    resident.approval_status = "APPROVED";
+    resident.status = "ACTIVE";
     if (!isSocietyAdmin) {
-      resident.role           = "RESIDENT";
+      resident.role = "RESIDENT";
     }
     if (!resident.resident_type) {
       resident.resident_type = userSocTarget?.resident_type || "OWNER";
@@ -464,9 +466,9 @@ exports.approveResident = async (req, res) => {
 
     if (global.io) {
       global.io.to(`user_${resident.id}`).emit("approval_status_update", {
-        approval_status:  "APPROVED",
+        approval_status: "APPROVED",
         rejection_reason: null,
-        message:          "Your registration has been approved. You can now login.",
+        message: "Your registration has been approved. You can now login.",
       });
     }
 
@@ -480,9 +482,9 @@ exports.approveResident = async (req, res) => {
     });
     const approvedParking = approvedFlats.length
       ? await ParkingSlot.findAll({
-          where: { flat_id: { [Op.in]: approvedFlats.map((flat) => flat.id) }, resident_id: resident.id, status: "ASSIGNED" },
-          attributes: ["flat_id", "slot_number"],
-        })
+        where: { flat_id: { [Op.in]: approvedFlats.map((flat) => flat.id) }, resident_id: resident.id, status: "ASSIGNED" },
+        attributes: ["flat_id", "slot_number"],
+      })
       : [];
     const approvedFlatDetails = approvedFlats.map((flat) => ({
       flat_number: flat.flat_number,
@@ -502,6 +504,104 @@ exports.approveResident = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
+
+const assignTenant = async (req, res) => {
+  const uploadedFiles = [
+    ...(req.files?.aadhar || []),
+    ...(req.files?.pan || []),
+    ...(req.files?.profile_photo || []),
+  ];
+  try {
+    const body = req.body || {};
+    const isSuperAdmin =
+      req.user.activeRole === "SUPER_ADMIN" ||
+      req.user.role === "SUPER_ADMIN" ||
+      (Array.isArray(req.user.roles) && req.user.roles.includes("SUPER_ADMIN"));
+    const targetSocietyId = Number(
+      isSuperAdmin ? (body.society_id || req.headers["x-society-id"] || req.user.society_id) : req.user.society_id
+    );
+    if (!body.flat_id || !targetSocietyId) {
+      await Promise.allSettled(uploadedFiles.map((f) => removeLocalFile(f.path)));
+      return res.status(400).json({ success: false, message: "flat_id and society_id are required" });
+    }
+    if (!isSuperAdmin && body.society_id && String(body.society_id) !== String(req.user.society_id)) {
+      await Promise.allSettled(uploadedFiles.map((f) => removeLocalFile(f.path)));
+      return res.status(403).json({ success: false, message: "Society scope violation" });
+    }
+
+    const monthlyRent = Number(body.monthly_rent);
+    if (!Number.isFinite(monthlyRent) || monthlyRent <= 0) {
+      await Promise.allSettled(uploadedFiles.map((f) => removeLocalFile(f.path)));
+      return res.status(400).json({ success: false, message: "monthly_rent must be greater than zero" });
+    }
+
+    const tenant = typeof body.tenant === "string" ? JSON.parse(body.tenant) : (body.tenant || {});
+    const mode = String(body.mode || (body.existing_user_id ? "existing" : "new")).toLowerCase();
+
+    const result = await assignTenantToVacantFlat({
+      flatId: Number(body.flat_id),
+      societyId: targetSocietyId,
+      mode,
+      existingUserId: body.existing_user_id ? Number(body.existing_user_id) : null,
+      name: body.name ?? tenant.name,
+      email: body.email ?? tenant.email,
+      phone: body.phone ?? tenant.phone,
+      password: body.password ?? tenant.password,
+      moveInDate: body.move_in_date || tenant.move_in_date || null,
+      moveOutDate: body.move_out_date || tenant.move_out_date || null,
+      monthlyRent,
+      currency: body.currency || "INR",
+      createdByUserId: req.user.id,
+      aadharFile: req.files?.aadhar?.[0] || null,
+      panFile: req.files?.pan?.[0] || null,
+      profilePhoto: req.files?.profile_photo?.[0] || null,
+    });
+
+    // Post-commit non-blocking notifications & welcome credentials email
+    Promise.resolve().then(async () => {
+      try {
+        if (result.isNewUser && result.generatedPassword && result.user?.email) {
+          await sendCredentialsEmail(result.user.email, result.user.name, result.generatedPassword).catch(() => { });
+        }
+        await notificationService.sendNotification({
+          userId: result.user.id,
+          societyId: targetSocietyId,
+          title: "Unit Assigned",
+          message: `You have been assigned to unit ${result.flat.flat_number} as a tenant.`,
+          type: "RESIDENT_REQUEST",
+          sourceEventId: `admin_assign_tenant_${result.flat.id}_${result.membership.id}`,
+        });
+      } catch (notifyErr) {
+        console.warn("[assignTenant] Post-commit notification warning:", notifyErr?.message);
+      }
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Tenant assigned successfully",
+      tenant: {
+        id: result.user.id,
+        name: result.user.name,
+        email: result.user.email,
+        phone: result.user.phone,
+        resident_type: "TENANT",
+      },
+      flat: {
+        id: result.flat.id,
+        flat_number: result.flat.flat_number,
+        occupancy_status: "RENTED",
+      },
+      membership_id: result.membership.id,
+      rent: result.rent,
+      kyc_reused: result.kycReused,
+    });
+  } catch (error) {
+    await Promise.allSettled(uploadedFiles.map((f) => removeLocalFile(f.path)));
+    return res.status(error.status || 500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports.assignTenant = assignTenant;
 
 
 
@@ -785,7 +885,8 @@ exports.getTenantHistory = async (req, res) => {
           model: Flat,
           attributes: ["id", "flat_number", "flat_type", "occupancy_status"],
           include: [
-            { model: Floor, attributes: ["id", "floor_number"], required: false,
+            {
+              model: Floor, attributes: ["id", "floor_number"], required: false,
               include: [{ model: Block, attributes: ["id", "name", "society_id"], required: false }]
             },
             { model: Block, attributes: ["id", "name", "society_id"], required: false },
@@ -799,9 +900,9 @@ exports.getTenantHistory = async (req, res) => {
     const flatIds = [...new Set(memberships.map(m => m.flat_id).filter(Boolean))];
     const ownerMemberships = flatIds.length > 0
       ? await FlatMembership.findAll({
-          where: { flat_id: { [Op.in]: flatIds }, role: "OWNER", is_current: true },
-          include: [{ model: User, attributes: ["id", "name", "email"] }],
-        })
+        where: { flat_id: { [Op.in]: flatIds }, role: "OWNER", is_current: true },
+        include: [{ model: User, attributes: ["id", "name", "email"] }],
+      })
       : [];
 
     const ownerMap = {};
@@ -941,7 +1042,8 @@ exports.getTenantHistory = async (req, res) => {
           model: Flat,
           required: false,
           include: [
-            { model: Floor, attributes: ["id", "floor_number"], required: false,
+            {
+              model: Floor, attributes: ["id", "floor_number"], required: false,
               include: [{ model: Block, attributes: ["id", "name", "society_id"], required: false }]
             },
             { model: Block, attributes: ["id", "name", "society_id"], required: false },

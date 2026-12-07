@@ -11,6 +11,7 @@ const Bill = require("../models/Bill");
 const ResidentHistory = require("../models/ResidentHistory");
 const FlatMembership = require("../models/FlatMembership");
 const Vehicle = require("../models/Vehicle");
+const TenancyRentConfiguration = require("../models/TenancyRentConfiguration");
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
 const { ensureAssignable } = require("../utils/approvalGuard");
@@ -28,12 +29,12 @@ const FLAT_LOCATION_INCLUDE = [
     model: Floor,
     required: false,
     attributes: ["id", "floor_number"],
-    include: [{ model: Block, required: false, attributes: ["id", "name", "property_type"] }],
+    include: [{ model: Block, required: false, attributes: ["id", "name", "property_type", "property_category_id"] }],
   },
   {
     model: Block,
     required: false,
-    attributes: ["id", "name", "property_type"],
+    attributes: ["id", "name", "property_type", "property_category_id"],
   },
 ];
 
@@ -214,6 +215,11 @@ const assignFlatToResident = async (req, res) => {
     await FlatMembership.update(
       { is_current: false, move_out_date: new Date() },
       { where: { flat_id: flatId, is_current: true } }
+    );
+
+    await TenancyRentConfiguration.update(
+      { is_active: false, effective_to: new Date().toISOString().slice(0, 10) },
+      { where: { flat_id: flatId, is_active: true } }
     );
     await FlatMembership.create({
       flat_id: flatId,
@@ -733,7 +739,7 @@ const getAssignedFlats = async (req, res) => {
           model: Floor,
           required: false,
           attributes: ["id", "floor_number"],
-          include: [{ model: Block, required: false, attributes: ["id", "name", "property_type"] }],
+          include: [{ model: Block, required: false, attributes: ["id", "name", "property_type", "property_category_id"] }],
         },
         {
           model: Block,
@@ -784,6 +790,34 @@ const getAssignedFlats = async (req, res) => {
       count = result.count;
       rows = result.rows;
       await attachEffectiveResidentType(rows);
+    }
+
+    // Attach active rent configuration additively (for admin-assigned tenancies)
+    if (rows.length > 0) {
+      try {
+        const flatIds = rows.map((r) => r.id);
+        const activeRents = await TenancyRentConfiguration.findAll({
+          where: { flat_id: { [Op.in]: flatIds }, is_active: true },
+          attributes: ["id", "flat_id", "monthly_rent", "currency", "effective_from"],
+        });
+        const rentMap = new Map(activeRents.map((rc) => [rc.flat_id, rc]));
+        for (const row of rows) {
+          const rc = rentMap.get(row.id) || null;
+          row.setDataValue(
+            "active_rent",
+            rc
+              ? {
+                  id: rc.id,
+                  monthly_rent: Number(rc.monthly_rent),
+                  currency: rc.currency || "INR",
+                  effective_from: rc.effective_from,
+                }
+              : null
+          );
+        }
+      } catch (_rentErr) {
+        // Non-blocking: preserve existing assigned flats response if rent table is not yet migrated
+      }
     }
 
     res.json({
@@ -1032,7 +1066,65 @@ const bulkUpdateFlats = async (req, res) => {
   }
 };
 
+const getTenantAssignable = async (req, res) => {
+  try {
+    const societyId = req.user.society_id;
+    const rows = await Flat.findAll({
+      where: { resident_id: null, occupancy_status: "VACANT" },
+      include: [
+        {
+          model: Block,
+          required: true,
+          where: { society_id: societyId },
+          attributes: ["id", "name", "society_id", "property_type", "property_category_id"],
+        },
+        { model: Floor, required: false, attributes: ["id", "floor_number"] },
+      ],
+      order: [["flat_number", "ASC"]],
+    });
+    const candidateIds = rows.map((f) => f.id);
+    const [activeMemberships, activeHistories] = candidateIds.length
+      ? await Promise.all([
+          FlatMembership.findAll({
+            where: { flat_id: { [Op.in]: candidateIds }, is_current: true },
+            attributes: ["flat_id"],
+          }),
+          ResidentHistory.findAll({
+            where: { flat_id: { [Op.in]: candidateIds }, is_current: true },
+            attributes: ["flat_id"],
+          }),
+        ])
+      : [[], []];
+    const occupied = new Set([
+      ...activeMemberships.map((m) => String(m.flat_id)),
+      ...activeHistories.map((h) => String(h.flat_id)),
+    ]);
+    const data = rows
+      .filter((f) => !occupied.has(String(f.id)))
+      .map((f) => ({
+        id: f.id,
+        flat_id: f.id,
+        flat_number: f.flat_number,
+        block_id: f.Block?.id || f.block_id,
+        block: f.Block?.name || null,
+        block_name: f.Block?.name || null,
+        floor_id: f.floor_id ?? f.Floor?.id ?? null,
+        floor: f.Floor?.floor_number ?? null,
+        floor_number: f.Floor?.floor_number ?? null,
+        property_type: f.Block?.property_type || (f.floor_id == null ? "ROW_HOUSE" : "APARTMENT"),
+        property_category_id: f.Block?.property_category_id ?? null,
+        flat_type: f.flat_type ?? null,
+        area_sqft: f.area_sqft ?? null,
+        occupancy_status: f.occupancy_status,
+        eligible: true,
+        reason: null,
+      }));
+    res.json({ success: true, data, pagination: { page: 1, limit: data.length || 50, total: data.length } });
+  } catch (error) { res.status(500).json({ success: false, message: error.message }); }
+};
+
 module.exports = {
+  getTenantAssignable,
   createFlat,
   getFlatsByFloor,
   getUnassignedFlatsByFloor,

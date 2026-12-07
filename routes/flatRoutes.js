@@ -117,6 +117,7 @@ const express = require("express");
 const router = express.Router();
 const auth = require("../middlewares/authMiddleware");
 const role = require("../middlewares/roleMiddleware");
+const { checkPermission } = require("../middlewares/permissionMiddleware");
 const {
   createFlat,
   getFlatsByFloor,
@@ -132,6 +133,7 @@ const {
   getFlatsByBlockAndFloor,
   updateFlat,
   bulkUpdateFlats,
+  getTenantAssignable,
 } = require("../controllers/flatControllers");
 
 // ✅ SPECIFIC routes FIRST — before any /:param routes
@@ -139,6 +141,7 @@ router.get("/", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "
 router.get("/getall", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), getAllFlats);
 router.get("/unassigned", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), getUnassignedFlats);
 router.get("/assigned", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "GUARD", "ACCOUNTANT"), getAssignedFlats);
+router.get("/tenant-assignable", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("resident", "view"), getTenantAssignable);
 
 router.get("/filter", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "GUARD", "COMMITTEE_MEMBER", "ACCOUNTANT"), getFlatsByBlockAndFloor);
 
@@ -152,8 +155,8 @@ router.post("/", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", 
 router.put("/assign/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), assignResident);
 router.put("/unassign/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), unassignResident);
 router.put("/update/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), updateFlat);
-router.put("/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), updateFlat);
 router.put("/bulk-update", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), bulkUpdateFlats);
+router.put("/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), updateFlat);
 
 // ✅ delete and /:blockId LAST — param routes always go at the bottom
 router.delete("/delete/:flatId", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), deleteFlat);

@@ -57,6 +57,7 @@ const EventMedia = require("./EventMedia");
 const VideoCompressionJob = require("./VideoCompressionJob");
 const UserSociety = require("./UserSociety");
 const UserSocietyRole = require("./UserSocietyRole");
+const TenancyRentConfiguration = require("./TenancyRentConfiguration");
 const SocietyInvite = require("./SocietyInvite");
 const Rule = require("./Rule");
 const RuleVersion = require("./RuleVersion");
@@ -91,6 +92,10 @@ UserSociety.belongsTo(Society, { foreignKey: "society_id", as: "society" });
 
 UserSociety.hasMany(UserSocietyRole, { foreignKey: "user_society_id", as: "societyRoles" });
 UserSocietyRole.belongsTo(UserSociety, { foreignKey: "user_society_id", as: "userSociety" });
+Flat.hasMany(TenancyRentConfiguration, { foreignKey: "flat_id" });
+TenancyRentConfiguration.belongsTo(Flat, { foreignKey: "flat_id" });
+User.hasMany(TenancyRentConfiguration, { foreignKey: "tenant_user_id" });
+TenancyRentConfiguration.belongsTo(User, { foreignKey: "tenant_user_id" });
 
 Society.hasMany(SocietyInvite, { foreignKey: "society_id", as: "invites" });
 SocietyInvite.belongsTo(Society, { foreignKey: "society_id", as: "society" });
@@ -779,6 +784,7 @@ module.exports = {
   VideoCompressionJob,
   UserSociety,
   UserSocietyRole,
+  TenancyRentConfiguration,
   SocietyInvite,
   Rule,
   RuleVersion,

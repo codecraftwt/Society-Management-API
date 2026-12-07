@@ -9,6 +9,7 @@ const {
   getAllSociety,
   getSocietyDetail,
   deleteSociety,
+  getSocietyDeletePreview,
   getSocietyTheme,
   updateSocietyTheme,
   resetSocietyTheme,
@@ -21,6 +22,7 @@ const {
 router.post("/", auth, role("SUPER_ADMIN"), createSociety);
 router.get("/", auth, role("SUPER_ADMIN"), getAllSociety);
 router.get("/:id/detail", auth, role("SUPER_ADMIN"), getSocietyDetail);
+router.get("/:id/delete-preview", auth, role("SUPER_ADMIN"), getSocietyDeletePreview);
 router.delete("/:id", auth, role("SUPER_ADMIN"), deleteSociety);
 
 // Theme & Branding customization routes
@@ -42,4 +44,4 @@ router.delete("/:id/logo", auth, removeSocietyLogoHandler);
 router.get("/geofence", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER"), getSocietyGeofence);
 router.put("/geofence", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN"), updateSocietyGeofence);
 
-module.exports = router;
+module.exports = router;

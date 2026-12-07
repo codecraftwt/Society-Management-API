@@ -11,12 +11,14 @@ const {
   Society,
   FlatMembership,
   SocietyFinancialAccount,
+  User,
 } = require("../models");
 const razorpay = require("../utils/razorpay");
 const sequelize = require("../config/db");
 const { getUserAuthorizedFlatIds } = require("../utils/accessHelpers");
 const { getDefaultBankAccount } = require("../utils/ledgerService");
 const { calculateLateFee } = require("../utils/lateFeeHelper");
+const notificationService = require("../services/notificationService");
 
 async function checkPaymentPermission() {
   return true;
@@ -317,6 +319,70 @@ const verifyDemoPayment = async (req, res) => {
   } catch (err) {
     await t.rollback();
     console.error("Verify Demo UPI Error:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/* === OFFLINE PAYMENT ACKNOWLEDGEMENT === */
+const acknowledgePayment = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    if (!(await checkPaymentPermission(req.user))) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: "You do not have permission to make bill payments for this flat" });
+    }
+    const billId = Number(req.body?.bill_id);
+    if (!Number.isInteger(billId) || billId <= 0) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: "A valid bill_id is required" });
+    }
+    const bill = await Bill.findByPk(billId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+      include: [{ model: Flat, include: [{ model: Block, include: [{ model: Society, attributes: ["id", "name"] }] }] }],
+    });
+    if (!bill) {
+      await t.rollback();
+      return res.status(404).json({ success: false, message: "Bill not found" });
+    }
+    const activeSocietyId = parseInt(req.user?.society_id, 10);
+    const myFlatIds = await getUserAuthorizedFlatIds(req.user.id, Number.isInteger(activeSocietyId) && activeSocietyId > 0 ? activeSocietyId : null);
+    if (!myFlatIds.includes(Number(bill.flat_id))) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: "Bill not found for this resident" });
+    }
+    if (bill.status === "PAID" || bill.status === "PENDING_VERIFICATION") {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: "Payment already submitted or paid" });
+    }
+    const societyId = bill.society_id || bill.Flat?.Block?.society_id || req.user.society_id;
+    const source = bill.type === "MAINTENANCE" ? "MAINTENANCE" : "BILL";
+    if (source === "MAINTENANCE") {
+      const ownerMembership = await FlatMembership.findOne({ where: { flat_id: bill.flat_id, user_id: req.user.id, role: "OWNER", is_current: true }, transaction: t, lock: t.LOCK.UPDATE });
+      const isLegacyDirectOwner = Number(bill.Flat?.resident_id) === Number(req.user.id);
+      if (!ownerMembership && !isLegacyDirectOwner) {
+        await t.rollback();
+        return res.status(403).json({ success: false, message: "Maintenance charges are payable by the owner." });
+      }
+    }
+    const waivers = await BillLateFeeWaiver.findAll({ where: { bill_id: bill.id }, transaction: t, lock: t.LOCK.UPDATE });
+    const feeCalc = calculateLateFee(bill, { waivers });
+    const existingPayment = await Payment.findOne({ where: { bill_id: bill.id, status: { [Op.in]: ["INITIATED", "PENDING"] } }, transaction: t, lock: t.LOCK.UPDATE });
+    const paymentData = { bill_id: bill.id, society_id: societyId, resident_id: req.user.id, amount: feeCalc.totalPayable, base_amount: feeCalc.baseAmount, late_fee_amount: feeCalc.outstandingLateFee, waived_amount: feeCalc.waivedAmount, payment_mode: "OFFLINE", payment_date: new Date(), source, status: "PENDING" };
+    if (existingPayment) await existingPayment.update(paymentData, { transaction: t });
+    else await Payment.create(paymentData, { transaction: t });
+    await bill.update({ status: "PENDING_VERIFICATION" }, { transaction: t });
+    await t.commit();
+    try {
+      const admins = await User.findAll({ where: { society_id: societyId, role: "SOCIETY_ADMIN" }, attributes: ["id", "fcm_token"] });
+      await Promise.all(admins.map((admin) => notificationService.sendNotification({ societyId, receiverUserId: admin.id, receiverRole: "SOCIETY_ADMIN", fcmToken: admin.fcm_token, title: "Payment acknowledgement received", message: `${bill.title || "A bill"} has been marked paid by a resident and is awaiting confirmation.`, type: "BILL", actionType: "BILL_PAYMENT", actionRoute: "/admin/manage-bills", sourceEventId: `BILL_ACK:${bill.id}:${admin.id}`, extraData: { route: "/admin/manage-bills", billId: String(bill.id) } })));
+    } catch (notificationError) {
+      console.error("Payment acknowledgement notification failed:", notificationError.message);
+    }
+    return res.status(200).json({ success: true, message: "Payment acknowledgement submitted successfully. Awaiting Admin confirmation.", data: { bill_id: bill.id, status: "PENDING_VERIFICATION" } });
+  } catch (err) {
+    await t.rollback();
+    console.error("Acknowledge Payment Error:", err);
     return res.status(500).json({ success: false, message: err.message });
   }
 };
@@ -737,5 +803,6 @@ module.exports = {
   verifyPayment,
   createDemoUpi,
   verifyDemoPayment,
+  acknowledgePayment,
   resolveInitiationBankAccount,
 };

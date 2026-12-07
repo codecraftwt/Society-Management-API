@@ -432,6 +432,17 @@ const getFlatHistory = async (req, res) => {
       if (m.user_id) membershipRoleMap.set(Number(m.user_id), m.role);
     }
 
+    let rentConfigs = [];
+    try {
+      const { TenancyRentConfiguration } = require("../models");
+      rentConfigs = await TenancyRentConfiguration.findAll({
+        where: { flat_id },
+        order: [["created_at", "DESC"]],
+      });
+    } catch (_) {
+      // Non-blocking if table not yet migrated
+    }
+
     const filteredHistory = history
       .filter(
         (h) =>
@@ -443,10 +454,27 @@ const getFlatHistory = async (req, res) => {
       .map((h) => {
         const plain = h.toJSON ? h.toJSON() : { ...h };
         const role = membershipRoleMap.get(Number(plain.user_id)) || plain.User?.resident_type || "OWNER";
+        const matchedRent =
+          rentConfigs.find(
+            (rc) =>
+              Number(rc.tenant_user_id) === Number(plain.user_id) &&
+              (plain.is_current ? rc.is_active : true)
+          ) ||
+          rentConfigs.find((rc) => Number(rc.tenant_user_id) === Number(plain.user_id)) ||
+          null;
         return {
           ...plain,
           role,
           resident_type: role,
+          rent_config: matchedRent
+            ? {
+                monthly_rent: Number(matchedRent.monthly_rent),
+                currency: matchedRent.currency || "INR",
+                effective_from: matchedRent.effective_from,
+                effective_to: matchedRent.effective_to,
+                is_active: Boolean(matchedRent.is_active),
+              }
+            : null,
         };
       });
 
