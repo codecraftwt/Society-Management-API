@@ -64,7 +64,7 @@ const app = express();
 app.use(cors());
 // Registration can include three compressed, base64-encoded images (profile,
 // Aadhaar and PAN). The default 100kb parser limit rejects valid registrations
-// before authControllers.registerResident can upload them to Cloudinary.
+// before authControllers.registerResident can store them in local uploads.
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
@@ -131,7 +131,14 @@ app.use("/uploads/public",        express.static(path.join(getUploadRoot(), "pub
   },
 }));
 app.use("/api/files/private",     privateFileRoutes);
-app.use("/uploads",               express.static("uploads"));
+// Legacy `/uploads/<folder>/<file>` paths must resolve against UPLOAD_ROOT, not the
+// process working directory. The explicit `/uploads/private` 403 above is matched first.
+app.use("/uploads",               express.static(getUploadRoot(), {
+  setHeaders: (res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=2592000");
+  },
+}));
 
 if (process.env.NODE_ENV !== "test") {
   startVideoWorker();

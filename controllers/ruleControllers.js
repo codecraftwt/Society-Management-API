@@ -7,6 +7,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { URL } = require("url");
+const { extractLocalStorageKey, resolveSafePath } = require("../services/localStorageService");
 
 function parseSafePositiveInteger(val) {
   if (val === null || val === undefined || val === "") return null;
@@ -44,11 +45,41 @@ function pipeUpstreamPdf(targetUrl, filename, res) {
   // Handle local filesystem paths
   if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
     const resolvedPath = path.resolve(targetUrl);
-    if (fs.existsSync(resolvedPath)) {
+    if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(filename || "rule.pdf")}"`);
       return fs.createReadStream(resolvedPath).pipe(res);
     }
+
+    // Relative local-storage URLs such as "/uploads/public/rules/x.pdf" and
+    // "/api/files/private/rules/x.pdf" must be resolved inside UPLOAD_ROOT.
+    const storageKey = extractLocalStorageKey(targetUrl);
+    if (storageKey) {
+      try {
+        const storagePath = resolveSafePath(storageKey);
+        if (fs.existsSync(storagePath) && fs.statSync(storagePath).isFile()) {
+          const ext = path.extname(storagePath).toLowerCase();
+          const contentType =
+            ext === ".png" ? "image/png"
+              : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg"
+                : ext === ".webp" ? "image/webp"
+                  : ext === ".gif" ? "image/gif"
+                    : ext === ".svg" ? "image/svg+xml"
+                      : "application/pdf";
+          res.setHeader("Content-Type", contentType);
+          res.setHeader(
+            "Content-Disposition",
+            `inline; filename="${encodeURIComponent(filename || (contentType.startsWith("image/") ? "rule_image" : "rule.pdf"))}"`
+          );
+          res.setHeader("Cache-Control", "private, max-age=3600");
+          return fs.createReadStream(storagePath).pipe(res);
+        }
+      } catch (err) {
+        console.error("[streamPdf] Local storage resolve failed:", err.message);
+      }
+    }
+
+    return res.status(404).json({ message: "Document file not found" });
   }
 
   let parsed;

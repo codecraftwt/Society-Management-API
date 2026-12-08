@@ -219,6 +219,51 @@ async function verifyCompressedVideo(origSummary, origSize, outputPath) {
   return { valid: true, size: stat.size, checksum, summary: outSummary };
 }
 
+/**
+ * Extract a single poster frame from a video into a JPEG at outputPath.
+ * Used to provide thumbnails for event video media.
+ */
+function extractPosterFrame(inputPath, outputPath, atSeconds = 0.5) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      FFMPEG_BIN,
+      [
+        "-y",
+        "-ss",
+        String(atSeconds),
+        "-i",
+        inputPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(720,iw)':-2",
+        "-q:v",
+        "3",
+        outputPath,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] }
+    );
+
+    let stderrTail = "";
+    const killTimer = setTimeout(() => child.kill("SIGKILL"), 30000);
+
+    child.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-1000);
+    });
+
+    child.on("error", (err) => {
+      clearTimeout(killTimer);
+      reject(err);
+    });
+
+    child.on("close", (code) => {
+      clearTimeout(killTimer);
+      if (code === 0) return resolve(outputPath);
+      reject(new Error(`FFmpeg poster extraction failed (code ${code}): ${stderrTail}`));
+    });
+  });
+}
+
 module.exports = {
   probeVideo,
   parseProbeSummary,
@@ -227,4 +272,5 @@ module.exports = {
   transcodeVideo,
   verifyCompressedVideo,
   computeFileChecksum,
+  extractPosterFrame,
 };

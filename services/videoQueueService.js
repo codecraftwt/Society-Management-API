@@ -12,6 +12,7 @@ const {
   transcodeVideo,
   verifyCompressedVideo,
   computeFileChecksum,
+  extractPosterFrame,
 } = require("./videoOptimizationService");
 const { buildPublicOrPrivateUrl } = require("./localStorageService");
 
@@ -125,6 +126,25 @@ async function renewLease(jobId) {
 }
 
 /**
+ * Generate and persist a poster thumbnail for an event video media record.
+ * Failures are logged but never fail the compression job.
+ */
+async function generatePosterForMedia(eventMediaId, videoAbsPath) {
+  const { EventMedia } = require("../models");
+  try {
+    if (!(await fileExists(videoAbsPath))) return;
+    const posterFilename = `${crypto.randomUUID()}.jpg`;
+    const posterAbsPath = path.join(path.dirname(videoAbsPath), posterFilename);
+    await extractPosterFrame(videoAbsPath, posterAbsPath);
+    if (!(await fileExists(posterAbsPath))) return;
+    const thumbUrl = buildPublicOrPrivateUrl("public", "events", posterFilename);
+    await EventMedia.update({ thumb_url: thumbUrl }, { where: { id: eventMediaId } });
+  } catch (err) {
+    console.warn(`[videoQueue] Poster generation failed for media ${eventMediaId}:`, err.message);
+  }
+}
+
+/**
  * Step 5 & Step 6: Transactionally update EventMedia, mark job COMPLETED, then unlink original.
  */
 async function finalizeReplacement(job, finalAbsPath, finalSize) {
@@ -217,6 +237,7 @@ async function processJob(job) {
 
   if (isAlreadyOptimalVideo(origSummary)) {
     await job.update({ status: "SKIPPED", lease_expires_at: null, last_error: null });
+    await generatePosterForMedia(job.event_media_id, origPath);
     return;
   }
 
@@ -252,6 +273,7 @@ async function processJob(job) {
 
   // Step 5 & 6: Update DB & unlink original
   await finalizeReplacement(job, finalPath, verification.size);
+  await generatePosterForMedia(job.event_media_id, finalPath);
 }
 
 async function tickQueue() {
