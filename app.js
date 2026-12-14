@@ -60,6 +60,8 @@ const parkingCategoryRoutes  = require("./routes/parkingCategoryRoutes");
 const noticeCategoryRoutes   = require("./routes/noticeCategoryRoutes");
 const ruleCategoryRoutes     = require("./routes/ruleCategoryRoutes");
 const app = express();
+const { dbManager } = require("./services/dbManager");
+const { requireDbReady, dbErrorHandler } = require("./middlewares/dbReadiness");
 
 app.use(cors());
 // Registration can include three compressed, base64-encoded images (profile,
@@ -67,6 +69,42 @@ app.use(cors());
 // before authControllers.registerResident can store them in local uploads.
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+
+app.get("/health/live", (req, res) => {
+  res.status(200).json({
+    status: "alive",
+    uptime: Math.floor(process.uptime()),
+  });
+});
+
+app.get("/health/ready", async (req, res) => {
+  if (!dbManager.isReady()) {
+    return res.status(503).json({
+      status: "degraded",
+      db: "disconnected",
+      state: dbManager.getState(),
+    });
+  }
+  try {
+    await dbManager.verifyConnection();
+    return res.status(200).json({
+      status: "ready",
+      db: "connected",
+      lastHealthyAt: dbManager.getStatusSnapshot().lastHealthyAt,
+    });
+  } catch (err) {
+    dbManager.markDegraded(err);
+    return res.status(503).json({
+      status: "degraded",
+      db: "disconnected",
+      state: dbManager.getState(),
+    });
+  }
+});
+
+if (process.env.NODE_ENV !== "test") {
+  app.use("/api", requireDbReady);
+}
 
 app.use("/api/auth",           authRoutes);
 app.use("/api/societies",      societyRoutes);
@@ -147,5 +185,7 @@ if (process.env.NODE_ENV !== "test") {
 app.get("/", (req, res) => {
   res.send("API is running..");
 });
+
+app.use(dbErrorHandler);
 
 module.exports = app;

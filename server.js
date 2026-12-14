@@ -10,6 +10,8 @@ const Complaint = require("./models/Complaint");
 
 // OTP cleanup job
 const { startOtpCleanup } = require("./controllers/authControllers");
+const { dbManager } = require("./services/dbManager");
+const jobManager = require("./jobs/jobManager");
 
 // Payment expiry job
 require("./utils/paymentExpiryJob");
@@ -362,7 +364,7 @@ sequelize
     };
     try {
       await sequelize.query("ALTER TABLE MaintenanceRates MODIFY COLUMN flat_type VARCHAR(50) NULL");
-    } catch (err) {}
+    } catch (err) { }
     await makeNullable("flat_type", "VARCHAR(50)");
     await makeNullable("resident_type", "ENUM('OWNER','TENANT')");
     await makeNullable("amount", "DECIMAL(10,2)");
@@ -676,8 +678,8 @@ sequelize
         .then(([rows]) => new Set(rows.map((r) => r.COLUMN_NAME)));
       const abMigrations = [
         ["from_date", "ALTER TABLE amenity_bookings ADD COLUMN from_date DATE NULL AFTER date"],
-        ["to_date",   "ALTER TABLE amenity_bookings ADD COLUMN to_date DATE NULL AFTER from_date"],
-        ["slots",     "ALTER TABLE amenity_bookings ADD COLUMN slots JSON NULL AFTER to_date"],
+        ["to_date", "ALTER TABLE amenity_bookings ADD COLUMN to_date DATE NULL AFTER from_date"],
+        ["slots", "ALTER TABLE amenity_bookings ADD COLUMN slots JSON NULL AFTER to_date"],
       ];
       for (const [col, sql] of abMigrations) {
         if (!abCols.has(col)) {
@@ -797,10 +799,10 @@ sequelize
         .then(([rows]) => new Set(rows.map((r) => r.COLUMN_NAME)));
 
       const parcelColMigrations = [
-        ["requested_by",     "ALTER TABLE parcels ADD COLUMN requested_by INT NULL AFTER guard_id"],
+        ["requested_by", "ALTER TABLE parcels ADD COLUMN requested_by INT NULL AFTER guard_id"],
         ["arrival_guard_id", "ALTER TABLE parcels ADD COLUMN arrival_guard_id INT NULL AFTER requested_by"],
-        ["delivery_guard_id","ALTER TABLE parcels ADD COLUMN delivery_guard_id INT NULL AFTER arrival_guard_id"],
-        ["pickup_time",      "ALTER TABLE parcels ADD COLUMN pickup_time DATETIME NULL AFTER entry_time"],
+        ["delivery_guard_id", "ALTER TABLE parcels ADD COLUMN delivery_guard_id INT NULL AFTER arrival_guard_id"],
+        ["pickup_time", "ALTER TABLE parcels ADD COLUMN pickup_time DATETIME NULL AFTER entry_time"],
       ];
       for (const [col, sql] of parcelColMigrations) {
         if (!parcelCols.has(col)) {
@@ -877,7 +879,48 @@ sequelize
       require("./jobs/guardAttendanceAutomation").startGuardAttendanceAutomationJob();
     });
   })
-  .catch((err) => console.error("DB Sync Error:", err));
+  .catch((err) => {
+    console.error("[Server] Startup DB error (server remains alive in DEGRADED mode):", err.message);
+    dbManager.markDegraded(err);
+  });
+
+// Start HTTP server immediately so port 3001 is always reachable (never silent zombie)
+if (!server.listening) {
+  server.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+dbManager.once("firstReady", () => {
+  jobManager.startAll(startOtpCleanup);
+});
+
+dbManager.init();
+
+async function gracefulShutdown(signal) {
+  console.log(`[Server] Received ${signal}. Starting graceful shutdown...`);
+  const forceExitTimer = setTimeout(() => {
+    console.error("[Server] Graceful shutdown timed out. Forcing exit.");
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  try {
+    jobManager.stopAll();
+    await new Promise((resolve) => server.close(() => resolve()));
+    await new Promise((resolve) => io.close(() => resolve()));
+    await dbManager.shutdown();
+    clearTimeout(forceExitTimer);
+    console.log("[Server] Graceful shutdown complete.");
+    process.exit(0);
+  } catch (err) {
+    console.error("[Server] Error during shutdown:", err);
+    process.exit(1);
+  }
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
 /* ─────────────────────────────────────────────
    GLOBAL ERROR HANDLERS (PREVENT NODEMON CRASHES)

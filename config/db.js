@@ -64,7 +64,17 @@ const sequelize = new Sequelize(
         host : process.env.DB_HOST,
         port : process.env.DB_PORT || 3306,
         dialect : 'mysql',
-        logging: false
+        logging: false,
+        pool: {
+            max: Number(process.env.DB_POOL_MAX) || 10,
+            min: Number(process.env.DB_POOL_MIN) || 0,
+            acquire: Number(process.env.DB_POOL_ACQUIRE) || 15000,
+            idle: Number(process.env.DB_POOL_IDLE) || 10000,
+            evict: Number(process.env.DB_POOL_EVICT) || 5000,
+        },
+        dialectOptions: {
+            connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT) || 10000,
+        },
     }
 );
 
