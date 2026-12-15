@@ -119,6 +119,8 @@ router.put(
   auth,
   role(...ADMIN_ROLES),
   checkPermission("cleaning_staff", "edit"),
+  upload.single("profile_picture"),
+  handleProfilePictureUploadErrors,
   handle(updateCleaningStaff)
 );
 

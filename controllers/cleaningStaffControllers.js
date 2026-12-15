@@ -290,6 +290,10 @@ const updateCleaningStaff = async (req, res) => {
     }
   });
 
+  if (req.file?.filename) {
+    updates.profile_picture = req.file.path;
+  }
+
   await staff.update(updates);
   return res.status(200).json({ success: true, message: "Cleaning staff updated", data: staff });
 };
