@@ -92,32 +92,40 @@ const runGuardAttendanceAutomation = async () => {
           // are still working.
           const notifyAt = occurrence.end;
           if (now >= notifyAt) {
+            const dueAt = addMinutes(occurrence.end, config.holdMinutes);
             const guardUser = await getGuardUser(attendance.guard_id);
-            if (!guardUser) continue;
-            const sourceEventId = `GUARD_SHIFT_END:${attendance.id}`;
-            await sendNotification({
-              societyId: attendance.society_id,
-              receiverUserId: attendance.guard_id,
-              title: "Shift ending soon",
-              message: `Your shift ended at ${occurrence.end_time}. You have ${config.holdMinutes} minutes to punch out or choose "Still working".`,
-              type: "GUARD_ATTENDANCE",
-              actionType: "VIEW_GUARD_ATTENDANCE",
-              actionRoute: "GuardHome",
-              receiverRole: "GUARD",
-              fcmToken: guardUser.fcm_token,
-              sourceEventId,
-              extraData: {
-                attendance_id: String(attendance.id),
-                action_type: "VIEW_GUARD_ATTENDANCE",
-              },
-            });
+            if (guardUser) {
+              try {
+                const sourceEventId = `GUARD_SHIFT_END:${attendance.id}`;
+                await sendNotification({
+                  societyId: attendance.society_id,
+                  receiverUserId: attendance.guard_id,
+                  title: "Shift ending soon",
+                  message: `Your shift ended at ${occurrence.end_time}. You have ${config.holdMinutes} minutes to punch out or choose "Still working".`,
+                  type: "GUARD_ATTENDANCE",
+                  actionType: "VIEW_GUARD_ATTENDANCE",
+                  actionRoute: "GuardHome",
+                  receiverRole: "GUARD",
+                  fcmToken: guardUser.fcm_token,
+                  sourceEventId,
+                  extraData: {
+                    attendance_id: String(attendance.id),
+                    action_type: "VIEW_GUARD_ATTENDANCE",
+                  },
+                });
+              } catch (notifyErr) {
+                // Notification failure must never block setting the auto punch-out deadline.
+                console.error(
+                  `[GuardAttendanceAutomation] Shift-end notify failed for attendance ${attendance.id}:`,
+                  notifyErr.message
+                );
+              }
+            }
 
-            // Persist the deadline only after notification persistence succeeds.
-            // A failed notification is retried on the next automation tick.
             await GuardAttendance.update(
               {
                 shift_end_notified_at: new Date(),
-                auto_punch_out_due_at: addMinutes(occurrence.end, config.holdMinutes),
+                auto_punch_out_due_at: dueAt,
               },
               {
                 where: {
@@ -128,8 +136,12 @@ const runGuardAttendanceAutomation = async () => {
                 },
               }
             );
+            attendance.shift_end_notified_at = new Date();
+            attendance.auto_punch_out_due_at = dueAt;
           }
-          continue;
+          if (now < addMinutes(occurrence.end, config.holdMinutes)) {
+            continue;
+          }
         }
 
         if (shouldAutoClose(attendance, now)) {

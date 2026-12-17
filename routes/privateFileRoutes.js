@@ -35,6 +35,10 @@ const PRIVATE_FOLDERS = new Set([
   "society-documents",
   "complaints",
   "comment-attachments",
+  "vendor-documents",
+  "vendor-agreements",
+  "vendor-invoices",
+  "vendor-settlements",
   "notices",
   "rules",
 ]);
@@ -184,6 +188,17 @@ async function isAuthorizedForPrivateFile(user, folder, storageKey) {
     if (!complaint || !userSocId || Number(complaint.society_id) !== userSocId) return false;
     if (roles.has("SOCIETY_ADMIN") || roles.has("COMMITTEE_MEMBER")) return true;
     return Number(complaint.resident_id) === Number(user.id) || Number(comment.user_id) === Number(user.id);
+  }
+
+  if (["vendor-documents", "vendor-agreements", "vendor-invoices", "vendor-settlements"].includes(folder)) {
+    const models = require("../models");
+    const Model = folder === "vendor-documents" ? models.VendorDocument
+      : folder === "vendor-agreements" ? models.VendorAgreement
+      : folder === "vendor-settlements" ? models.VendorSettlementDocument : models.VendorInvoice;
+    const row = await Model.findOne({ where: { storage_key: { [Op.like]: likePattern } } });
+    if (!row || !userSocId || Number(row.society_id) !== userSocId) return false;
+    if (roles.has("SOCIETY_ADMIN") || roles.has("ACCOUNTANT") || roles.has("SUPER_ADMIN")) return true;
+    return roles.has("COMMITTEE_MEMBER") && folder !== "vendor-documents";
   }
 
   return false;

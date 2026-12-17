@@ -59,6 +59,7 @@ const propertyCategoryRoutes = require("./routes/propertyCategoryRoutes");
 const parkingCategoryRoutes  = require("./routes/parkingCategoryRoutes");
 const noticeCategoryRoutes   = require("./routes/noticeCategoryRoutes");
 const ruleCategoryRoutes     = require("./routes/ruleCategoryRoutes");
+const vendorRoutes           = require("./routes/vendorRoutes");
 const app = express();
 const { dbManager } = require("./services/dbManager");
 const { requireDbReady, dbErrorHandler } = require("./middlewares/dbReadiness");
@@ -161,6 +162,7 @@ app.use("/api/property-categories", propertyCategoryRoutes);
 app.use("/api/parking-categories",  parkingCategoryRoutes);
 app.use("/api/notice-categories",   noticeCategoryRoutes);
 app.use("/api/rule-categories",     ruleCategoryRoutes);
+app.use("/api/vendors",             vendorRoutes);
 app.use("/uploads/private",       (req, res) => res.status(403).json({ message: "Forbidden" }));
 app.use("/uploads/public",        express.static(path.join(getUploadRoot(), "public"), {
   setHeaders: (res) => {

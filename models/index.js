@@ -69,6 +69,21 @@ const PropertyCategory = require("./PropertyCategory");
 const ParkingCategory = require("./ParkingCategory");
 const NoticeCategory = require("./NoticeCategory");
 const RuleCategory = require("./RuleCategory");
+const Vendor = require("./Vendor");
+const VendorCategory = require("./VendorCategory");
+const VendorCategoryMap = require("./VendorCategoryMap");
+const VendorInvoice = require("./VendorInvoice");
+const VendorInvoiceHistory = require("./VendorInvoiceHistory");
+const VendorPayment = require("./VendorPayment");
+const VendorAdvanceAllocation = require("./VendorAdvanceAllocation");
+const VendorPaymentReversalRequest = require("./VendorPaymentReversalRequest");
+const VendorSettlementDocument = require("./VendorSettlementDocument");
+const VendorAdvanceRecognition = require("./VendorAdvanceRecognition");
+const VendorDocument = require("./VendorDocument");
+const VendorAgreement = require("./VendorAgreement");
+const VendorAgreementHistory = require("./VendorAgreementHistory");
+const VendorRating = require("./VendorRating");
+const VendorDocumentHistory = require("./VendorDocumentHistory");
 
 
 
@@ -728,6 +743,44 @@ RuleCategory.belongsTo(Society, { foreignKey: "society_id", as: "society" });
 RuleCategory.hasMany(Rule, { foreignKey: "rule_category_id", as: "rules" });
 Rule.belongsTo(RuleCategory, { foreignKey: "rule_category_id", as: "ruleCategory" });
 
+// Vendor Management
+Society.hasMany(Vendor, { foreignKey: "society_id", as: "vendors" });
+Vendor.belongsTo(Society, { foreignKey: "society_id", as: "society" });
+Vendor.hasMany(VendorCategoryMap, { foreignKey: "vendor_id", as: "categoryMaps" });
+VendorCategoryMap.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+VendorCategory.hasMany(VendorCategoryMap, { foreignKey: "category_id", as: "vendorMaps" });
+VendorCategoryMap.belongsTo(VendorCategory, { foreignKey: "category_id", as: "category" });
+Vendor.hasMany(VendorInvoice, { foreignKey: "vendor_id", as: "invoices" });
+VendorInvoice.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+Vendor.hasMany(VendorPayment, { foreignKey: "vendor_id", as: "payments" });
+VendorPayment.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+VendorInvoice.hasMany(VendorPayment, { foreignKey: "vendor_invoice_id", as: "payments" });
+VendorPayment.belongsTo(VendorInvoice, { foreignKey: "vendor_invoice_id", as: "invoice" });
+VendorPayment.hasMany(VendorAdvanceAllocation, { foreignKey: "vendor_payment_id", as: "allocations" });
+VendorAdvanceAllocation.belongsTo(VendorPayment, { foreignKey: "vendor_payment_id", as: "advance" });
+VendorInvoice.hasMany(VendorAdvanceAllocation, { foreignKey: "vendor_invoice_id", as: "advanceAllocations" });
+VendorAdvanceAllocation.belongsTo(VendorInvoice, { foreignKey: "vendor_invoice_id", as: "invoice" });
+VendorInvoice.hasMany(VendorInvoiceHistory, { foreignKey: "vendor_invoice_id", as: "history" });
+VendorInvoiceHistory.belongsTo(VendorInvoice, { foreignKey: "vendor_invoice_id", as: "invoice" });
+VendorPayment.hasMany(VendorPaymentReversalRequest, { foreignKey: "vendor_payment_id", as: "reversalRequests" });
+VendorPaymentReversalRequest.belongsTo(VendorPayment, { foreignKey: "vendor_payment_id", as: "payment" });
+VendorInvoice.hasMany(VendorSettlementDocument, { foreignKey: "vendor_invoice_id", as: "settlements" });
+VendorSettlementDocument.belongsTo(VendorInvoice, { foreignKey: "vendor_invoice_id", as: "invoice" });
+VendorAdvanceAllocation.hasOne(VendorAdvanceRecognition, { foreignKey: "allocation_id", as: "recognition" });
+VendorAdvanceRecognition.belongsTo(VendorAdvanceAllocation, { foreignKey: "allocation_id", as: "allocation" });
+VendorPayment.hasMany(VendorAdvanceRecognition, { foreignKey: "vendor_payment_id", as: "recognitions" });
+VendorAdvanceRecognition.belongsTo(VendorPayment, { foreignKey: "vendor_payment_id", as: "payment" });
+Vendor.hasMany(VendorDocument, { foreignKey: "vendor_id", as: "documents" });
+VendorDocument.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+Vendor.hasMany(VendorAgreement, { foreignKey: "vendor_id", as: "agreements" });
+VendorAgreement.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+VendorAgreement.hasMany(VendorAgreementHistory, { foreignKey: "agreement_id", as: "history" });
+VendorAgreementHistory.belongsTo(VendorAgreement, { foreignKey: "agreement_id", as: "agreement" });
+Vendor.hasMany(VendorRating, { foreignKey: "vendor_id", as: "ratings" });
+VendorRating.belongsTo(Vendor, { foreignKey: "vendor_id", as: "vendor" });
+VendorDocument.hasMany(VendorDocumentHistory, { foreignKey: "vendor_document_id", as: "history" });
+VendorDocumentHistory.belongsTo(VendorDocument, { foreignKey: "vendor_document_id", as: "document" });
+
 module.exports = {
   sequelize,
   User,
@@ -799,4 +852,19 @@ module.exports = {
   ParkingCategory,
   NoticeCategory,
   RuleCategory,
+  Vendor,
+  VendorCategory,
+  VendorCategoryMap,
+  VendorInvoice,
+  VendorInvoiceHistory,
+  VendorPayment,
+  VendorAdvanceAllocation,
+  VendorPaymentReversalRequest,
+  VendorSettlementDocument,
+  VendorAdvanceRecognition,
+  VendorDocument,
+  VendorAgreement,
+  VendorAgreementHistory,
+  VendorRating,
+  VendorDocumentHistory,
 };

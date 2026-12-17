@@ -39,6 +39,7 @@ const ALL_MODULE_ACTIONS = {
   events: ["view", "create", "edit", "delete"],
   rules: ["view", "create", "edit", "delete"],
   meeting_minutes: ["view", "create", "edit", "delete"],
+  vendors: ["view", "create", "edit", "delete", "create_invoice", "submit_invoice", "approve_invoice", "record_payment", "request_reversal", "approve_reversal", "rate"],
 };
 
 // Default baseline section enablement per role
@@ -72,6 +73,7 @@ const DEFAULT_SECTION_ENABLEMENT = {
     events: true,
     rules: true,
     meeting_minutes: true,
+    vendors: true,
   },
   ACCOUNTANT: {
     dashboard: true,
@@ -98,6 +100,7 @@ const DEFAULT_SECTION_ENABLEMENT = {
     expenses: true,
     general_ledger: true,
     financial_audit_log: true,
+    vendors: true,
     cleaning_staff: false,
     events: false,
   },
@@ -191,13 +194,14 @@ const DEFAULT_SECTION_ENABLEMENT = {
 // the full module action list (e.g. Accountant can record expenses but not
 // delete/void them, and cannot manage the opening balance).
 const DEFAULT_ACTION_OVERRIDES = {
-  COMMITTEE_MEMBER: {},
+  COMMITTEE_MEMBER: { vendors: ["view", "rate"] },
   ACCOUNTANT: {
     accounting: ["view", "create", "edit", "view_ledger", "view_reports"],
     payments: ["view", "confirm"],
     expenses: ["view", "create", "edit"],
     general_ledger: ["view"],
     financial_audit_log: ["view"],
+    vendors: ["view", "create_invoice", "submit_invoice", "record_payment", "request_reversal"],
   },
 };
 

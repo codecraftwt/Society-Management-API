@@ -65,7 +65,7 @@ const listAccounts = async (req, res) => {
       const tp = req.query.type.toUpperCase();
       if (tp === "BANK") where.account_type = { [Op.ne]: "CASH" };
       else if (tp === "CASH") where.account_type = "CASH";
-      else if (["SAVINGS", "CURRENT", "OTHER"].includes(tp)) where.account_type = tp;
+      else if (["SAVINGS", "CURRENT", "OTHER", "VENDOR_ADVANCE_ASSET"].includes(tp)) where.account_type = tp;
     }
 
     const rows = await SocietyFinancialAccount.findAll({
@@ -111,7 +111,7 @@ const createAccount = async (req, res) => {
     } = req.body;
 
     const rawType = String(account_type || "SAVINGS").toUpperCase();
-    if (!["SAVINGS", "CURRENT", "CASH", "OTHER"].includes(rawType)) {
+    if (!["SAVINGS", "CURRENT", "CASH", "OTHER", "VENDOR_ADVANCE_ASSET"].includes(rawType)) {
       await t.rollback();
       return res.status(400).json({ success: false, message: "Invalid account_type." });
     }
@@ -277,7 +277,7 @@ const updateAccount = async (req, res) => {
     }
 
     if (acc.account_type !== "CASH") {
-      if (req.body.account_type && ["SAVINGS", "CURRENT", "OTHER"].includes(req.body.account_type.toUpperCase())) {
+      if (req.body.account_type && ["SAVINGS", "CURRENT", "OTHER", "VENDOR_ADVANCE_ASSET"].includes(req.body.account_type.toUpperCase())) {
         updates.account_type = req.body.account_type.toUpperCase();
       }
       if (req.body.bank_name !== undefined) updates.bank_name = String(req.body.bank_name).trim();

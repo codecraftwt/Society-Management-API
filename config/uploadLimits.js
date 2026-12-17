@@ -181,6 +181,22 @@ const UPLOAD_CATEGORIES = {
     enforceTargetSize: false,
     imageProfile: { maxWidth: 1600, maxHeight: 1600, quality: 85, alphaQuality: 95 },
   },
+  vendorDocuments: {
+    key: "vendorDocuments", visibility: "private", folder: "vendor-documents",
+    allowedMimes: [...STANDARD_IMAGE_MIMES, ...PDF_MIMES], maxImageBytes: MAX_IMAGE_ORIGINAL_BYTES,
+    maxDocumentBytes: MAX_DOCUMENT_BYTES, targetImageBytes: TARGET_IMAGE_OPTIMIZED_BYTES, enforceTargetSize: false,
+    imageProfile: { maxWidth: 1600, maxHeight: 1600, quality: 85, alphaQuality: 95 },
+  },
+  vendorAgreements: {
+    key: "vendorAgreements", visibility: "private", folder: "vendor-agreements",
+    allowedMimes: [...STANDARD_IMAGE_MIMES, ...PDF_MIMES], maxImageBytes: MAX_IMAGE_ORIGINAL_BYTES,
+    maxDocumentBytes: MAX_DOCUMENT_BYTES, targetImageBytes: TARGET_IMAGE_OPTIMIZED_BYTES, enforceTargetSize: false,
+    imageProfile: { maxWidth: 1600, maxHeight: 1600, quality: 85, alphaQuality: 95 },
+  },
+  vendorSettlements: {
+    key: "vendorSettlements", visibility: "private", folder: "vendor-settlements",
+    allowedMimes: ["application/pdf"], maxDocumentBytes: MAX_DOCUMENT_BYTES,
+  },
 };
 
 const getCategoryConfig = (categoryKey) => {

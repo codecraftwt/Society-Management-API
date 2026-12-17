@@ -12,6 +12,7 @@ const VALID_SOURCES = [
   "FD_TRANSFER",
   "FD_MATURITY",
   "FD_INTEREST",
+  "VENDOR_ADVANCE",
 ];
 const VALID_TYPES = ["CREDIT", "DEBIT"];
 

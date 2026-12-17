@@ -8,7 +8,7 @@ const SocietyFinancialAccount = sequelize.define(
     society_id: { type: DataTypes.INTEGER, allowNull: false },
     account_name: { type: DataTypes.STRING(120), allowNull: false },
     account_type: {
-      type: DataTypes.ENUM("SAVINGS", "CURRENT", "CASH", "OTHER"),
+      type: DataTypes.ENUM("SAVINGS", "CURRENT", "CASH", "OTHER", "VENDOR_ADVANCE_ASSET"),
       allowNull: false,
       defaultValue: "SAVINGS",
     },

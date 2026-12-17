@@ -31,6 +31,7 @@ const LedgerEntry = sequelize.define(
         "FD_TRANSFER",
         "FD_MATURITY",
         "FD_INTEREST"
+        ,"VENDOR_ADVANCE"
       ),
       allowNull: false,
     },

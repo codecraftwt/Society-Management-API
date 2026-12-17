@@ -2253,7 +2253,8 @@ const updateGuard = async (req, res) => {
 
     const { id } = req.params;
 
-    const { name, email, password } = req.body;
+    const body = req.body || {};
+    const { name, email, password } = body;
 
 
 
@@ -2313,9 +2314,9 @@ const updateGuard = async (req, res) => {
 
     }
 
-    if (req.user.role === "SUPER_ADMIN" && req.body.society_id) {
+    if (req.user.role === "SUPER_ADMIN" && body.society_id) {
 
-      updateData.society_id = req.body.society_id;
+      updateData.society_id = body.society_id;
 
     }
 

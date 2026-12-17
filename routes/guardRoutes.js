@@ -43,7 +43,15 @@ router.get("/:id/shifts", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_
 router.put("/shifts/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "edit_shift"), updateShift);
 router.delete("/shifts/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "edit_shift"), deleteShift);
 
-router.put("/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "edit"), updateGuard);
+router.put(
+  "/:id",
+  auth,
+  role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"),
+  checkPermission("guard", "edit"),
+  uploadProfilePicture.single("photo"),
+  handleProfilePictureUploadErrors,
+  updateGuard
+);
 router.delete("/:id", auth, role("SUPER_ADMIN", "SOCIETY_ADMIN", "COMMITTEE_MEMBER", "ACCOUNTANT"), checkPermission("guard", "delete"), deleteGuard);
 
 module.exports = router;
