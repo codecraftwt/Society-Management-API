@@ -114,8 +114,20 @@ const sendPushNotification = async (fcmToken, title, body, data = {}) => {
           }),
     },
     apns: {
+      headers: {
+        'apns-push-type': 'alert',
+        'apns-priority': '10',
+      },
       payload: {
         aps: {
+          ...(isEmergency
+            ? {
+                alert: {
+                  title: String(title),
+                  body: String(body),
+                },
+              }
+            : {}),
           'content-available': 1,
           sound: isEmergency ? 'sos_buzzer.wav' : 'default',
           category: stringifiedData.type === 'GATE_APPROVAL' ? 'GATE_APPROVAL' : 'DEFAULT',
